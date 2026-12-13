@@ -2,15 +2,15 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   BookOpen, FileText, QrCode, CheckCircle2, Sparkles, ShieldCheck,
   Printer, Download, Award, Upload, Image as ImageIcon,
-  Lock, Unlock, Smartphone, Send, ChevronLeft,
+  Lock, Send, ChevronLeft,
   Plus, RefreshCw, AlertCircle, Check, X,
   GraduationCap, LayoutTemplate, FileSpreadsheet, Zap,
-  LogIn, LogOut, UserPlus, Menu
+  LogIn, LogOut, UserPlus, Menu, Phone, User
 } from 'lucide-react';
 import { MuEenBackendService } from './ai';
 
 // ============================================================================
-// 1. CLIENT-SIDE UTILITIES: FULL-SCREEN RESET, SCRIPTS & PDF PAGE COUNTER
+// 1. CLIENT-SIDE UTILITIES: FULL-SCREEN & WHITE INPUTS RESET, SCRIPTS & PDF
 // ============================================================================
 function useExternalScripts() {
   const [loaded, setLoaded] = useState({ docx: false, xlsx: false });
@@ -24,7 +24,7 @@ function useExternalScripts() {
       document.head.appendChild(link);
     }
 
-    // Override Vite's default #root max-width/padding so the platform fills 100% of the laptop screen
+    // Force full-width layout AND clean white backgrounds for all inputs/selects/textareas
     if (!document.getElementById('mueen-layout-reset')) {
       const layoutStyle = document.createElement('style');
       layoutStyle.id = 'mueen-layout-reset';
@@ -37,6 +37,17 @@ function useExternalScripts() {
           padding: 0 !important;
           overflow-x: hidden !important;
           background-color: #F8FAFC !important;
+          color: #0F172A !important;
+          color-scheme: light !important;
+        }
+        input, textarea, select {
+          background-color: #FFFFFF !important;
+          color: #0F172A !important;
+          color-scheme: light !important;
+        }
+        input::placeholder, textarea::placeholder {
+          color: #94A3B8 !important;
+          opacity: 1 !important;
         }
       `;
       document.head.appendChild(layoutStyle);
@@ -155,7 +166,7 @@ function ExamQrCode({ value, size = 84 }) {
     drawFinder(dim - 7, 0);
 
     let hash = 2166136261;
-    const str = String(value || 'MUEEN-405');
+    const str = String(value || 'MUEEN-101');
     for (let i = 0; i < str.length; i++) {
       hash ^= str.charCodeAt(i);
       hash = Math.imul(hash, 16777619);
@@ -181,7 +192,7 @@ function ExamQrCode({ value, size = 84 }) {
       height={size}
       viewBox={`0 0 ${size} ${size}`}
       className="bg-white p-1 border border-slate-300 rounded-md shrink-0"
-      aria-label="QR Code للتصحيح"
+      aria-label="QR Code للامتحان"
     >
       {matrix.map((row, r) =>
         row.map((filled, c) =>
@@ -202,284 +213,12 @@ function ExamQrCode({ value, size = 84 }) {
 }
 
 // ============================================================================
-// 4. INITIAL SAMPLE EXAM & GRADEBOOK DATA
-// ============================================================================
-const INITIAL_SAMPLE_EXAM = {
-  id: '405',
-  title: 'تقييم شامل: كمية التحرك وقانون نيوتن الثاني',
-  gradeLevel: 'الصف الأول الثانوي',
-  createdAt: '٢٠٢٦/١٢/١٣',
-  isLocked: false,
-  pinCode: '1234',
-  presetUsed: 'monthly_exam',
-  variants: {
-    'أ': {
-      modelLetter: 'أ',
-      totalObjectivePoints: 7,
-      totalEssayPoints: 5,
-      objectiveQuestions: [
-        {
-          id: 'mcq-1',
-          displayNumber: 1,
-          type: 'mcq',
-          text: 'إذا زادت القوة المحصلة المؤثرة على جسم متحرك للضعف مع ثبوت كتلته، فإن عجلة تحركه:',
-          options: ['تقل للنصف', 'تزداد للضعف', 'تظل ثابتة', 'تزداد لأربعة أمثالها'],
-          correctIndex: 1,
-          points: 1,
-          reference: 'صفحة ٣ - قانون نيوتن الثاني',
-          topic: 'قانون نيوتن الثاني'
-        },
-        {
-          id: 'mcq-2',
-          displayNumber: 2,
-          type: 'mcq',
-          text: 'وحدة قياس كمية التحرك (p) في النظام الدولي للوحدات (SI) تكافئ:',
-          options: ['kg.m/s²', 'N.s', 'Joule/m', 'kg/m.s'],
-          correctIndex: 1,
-          points: 1,
-          reference: 'صفحة ٢ - كمية التحرك',
-          topic: 'كمية التحرك'
-        },
-        {
-          id: 'mcq-3',
-          displayNumber: 3,
-          type: 'mcq',
-          text: 'عندما يتحرك جسم في مسار دائري بسرعة ثابتة المقدار، فإن اتجاه عجلة الجذب المركزية يكون:',
-          options: ['في نفس اتجاه الحركة', 'عكس اتجاه الحركة', 'عمودياً على اتجاه السرعة نحو المركز', 'مماساً للمسار الدائري'],
-          correctIndex: 2,
-          points: 1,
-          reference: 'صفحة ٥ - الحركة الدائرية',
-          topic: 'الحركة الدائرية المنتظمة'
-        },
-        {
-          id: 'mcq-4',
-          displayNumber: 4,
-          type: 'mcq',
-          text: 'النسبة بين القوة الجاذبة المركزية المؤثرة على جسمين متساويين في الكتلة يتحركان بنفس السرعة في مسارين نصف قطريهما (r) و (2r) على الترتيب هي:',
-          options: ['1 : 2', '2 : 1', '1 : 4', '4 : 1'],
-          correctIndex: 1,
-          points: 1,
-          reference: 'صفحة ٦ - تطبيقات القوة الجاذبة',
-          topic: 'القوة الجاذبة المركزية'
-        },
-        {
-          id: 'mcq-5',
-          displayNumber: 5,
-          type: 'mcq',
-          text: 'تُستخدم الوسادة الهوائية في السيارات الحديثة لتقليل قوة التصادم عن طريق:',
-          options: ['تقليل كتلة السائق', 'زيادة زمن التغير في كمية التحرك', 'تقليل السرعة الابتدائية', 'زيادة عجلة التوقف'],
-          correctIndex: 1,
-          points: 1,
-          reference: 'صفحة ٤ - تطبيقات حياتية',
-          topic: 'تطبيقات قانون نيوتن الثاني'
-        },
-        {
-          id: 'tf-1',
-          displayNumber: 6,
-          type: 'tf',
-          text: 'كمية التحرك كمية متجهة ويكون اتجاهها دائماً في نفس اتجاه سرعة الجسم.',
-          options: ['صح', 'خطأ'],
-          correctIndex: 0,
-          points: 1,
-          reference: 'صفحة ١ - تعريف كمية التحرك',
-          topic: 'كمية التحرك'
-        },
-        {
-          id: 'tf-2',
-          displayNumber: 7,
-          type: 'tf',
-          text: 'إذا انعدمت القوة المحصلة المؤثرة على جسم متحرك فإنه يتوقف فوراً عن الحركة.',
-          options: ['صح', 'خطأ'],
-          correctIndex: 1,
-          points: 1,
-          reference: 'صفحة ٢ - القصور الذاتي',
-          topic: 'قانون نيوتن الأول'
-        }
-      ],
-      essayQuestions: [
-        {
-          id: 'essay-1',
-          displayNumber: 8,
-          type: 'essay',
-          text: 'علل لما يأتي: يُنصح بوضع حدود قصوى للسرعة عند المنحنيات الدائرية الخطرة على الطرق السريعة.',
-          modelAnswer: 'لأن القوة الجاذبة المركزية تتناسب طردياً مع مربع السرعة (F = mv²/r)، فعند زيادة السرعة تحتاج السيارة لقوة احتكاك أكبر للبقاء في المسار الدائري.',
-          points: 2,
-          reference: 'صفحة ٧ - استنتاجات الدرس',
-          topic: 'الحركة الدائرية المنتظمة'
-        },
-        {
-          id: 'essay-2',
-          displayNumber: 9,
-          type: 'essay',
-          text: 'مسألة تطبيقية: أثرت قوة محصلة مقدارها 200 N على جسم ساكن كتلته 50 kg لمدة 4 ثوانٍ. احسب: (أ) العجلة التي يتحرك بها الجسم. (ب) كمية تحرك الجسم في نهاية الثانية الرابعة.',
-          modelAnswer: '(أ) العجلة: a = F / m = 200 / 50 = 4 m/s².\n(ب) السرعة النهائية: vf = 16 m/s، كمية التحرك: p = 800 kg.m/s.',
-          points: 3,
-          reference: 'صفحة ٨ - مسائل محلولة',
-          topic: 'حسابات كمية التحرك والعجلة'
-        }
-      ]
-    },
-    'ب': {
-      modelLetter: 'ب',
-      totalObjectivePoints: 7,
-      totalEssayPoints: 5,
-      objectiveQuestions: [
-        {
-          id: 'mcq-3',
-          displayNumber: 1,
-          type: 'mcq',
-          text: 'عندما يتحرك جسم في مسار دائري بسرعة ثابتة المقدار، فإن اتجاه عجلة الجذب المركزية يكون:',
-          options: ['عكس اتجاه الحركة', 'عمودياً على اتجاه السرعة نحو المركز', 'مماساً للمسار الدائري', 'في نفس اتجاه الحركة'],
-          correctIndex: 1,
-          points: 1,
-          reference: 'صفحة ٥ - الحركة الدائرية',
-          topic: 'الحركة الدائرية المنتظمة'
-        },
-        {
-          id: 'mcq-4',
-          displayNumber: 2,
-          type: 'mcq',
-          text: 'النسبة بين القوة الجاذبة المركزية المؤثرة على جسمين متساويين في الكتلة يتحركان بنفس السرعة في مسارين نصف قطريهما (r) و (2r) على الترتيب هي:',
-          options: ['1 : 4', '4 : 1', '1 : 2', '2 : 1'],
-          correctIndex: 3,
-          points: 1,
-          reference: 'صفحة ٦ - تطبيقات القوة الجاذبة',
-          topic: 'القوة الجاذبة المركزية'
-        },
-        {
-          id: 'mcq-5',
-          displayNumber: 3,
-          type: 'mcq',
-          text: 'تُستخدم الوسادة الهوائية في السيارات الحديثة لتقليل قوة التصادم عن طريق:',
-          options: ['تقليل السرعة الابتدائية', 'زيادة عجلة التوقف', 'تقليل كتلة السائق', 'زيادة زمن التغير في كمية التحرك'],
-          correctIndex: 3,
-          points: 1,
-          reference: 'صفحة ٤ - تطبيقات حياتية',
-          topic: 'تطبيقات قانون نيوتن الثاني'
-        },
-        {
-          id: 'mcq-1',
-          displayNumber: 4,
-          type: 'mcq',
-          text: 'إذا زادت القوة المحصلة المؤثرة على جسم متحرك للضعف مع ثبوت كتلته، فإن عجلة تحركه:',
-          options: ['تظل ثابتة', 'تزداد لأربعة أمثالها', 'تقل للنصف', 'تزداد للضعف'],
-          correctIndex: 3,
-          points: 1,
-          reference: 'صفحة ٣ - قانون نيوتن الثاني',
-          topic: 'قانون نيوتن الثاني'
-        },
-        {
-          id: 'mcq-2',
-          displayNumber: 5,
-          type: 'mcq',
-          text: 'وحدة قياس كمية التحرك (p) في النظام الدولي للوحدات (SI) تكافئ:',
-          options: ['Joule/m', 'kg/m.s', 'kg.m/s²', 'N.s'],
-          correctIndex: 3,
-          points: 1,
-          reference: 'صفحة ٢ - كمية التحرك',
-          topic: 'كمية التحرك'
-        },
-        {
-          id: 'tf-2',
-          displayNumber: 6,
-          type: 'tf',
-          text: 'إذا انعدمت القوة المحصلة المؤثرة على جسم متحرك فإنه يتوقف فوراً عن الحركة.',
-          options: ['صح', 'خطأ'],
-          correctIndex: 1,
-          points: 1,
-          reference: 'صفحة ٢ - القصور الذاتي',
-          topic: 'قانون نيوتن الأول'
-        },
-        {
-          id: 'tf-1',
-          displayNumber: 7,
-          type: 'tf',
-          text: 'كمية التحرك كمية متجهة ويكون اتجاهها دائماً في نفس اتجاه سرعة الجسم.',
-          options: ['صح', 'خطأ'],
-          correctIndex: 0,
-          points: 1,
-          reference: 'صفحة ١ - تعريف كمية التحرك',
-          topic: 'كمية التحرك'
-        }
-      ],
-      essayQuestions: [
-        {
-          id: 'essay-2',
-          displayNumber: 8,
-          type: 'essay',
-          text: 'مسألة تطبيقية: أثرت قوة محصلة مقدارها 200 N على جسم ساكن كتلته 50 kg لمدة 4 ثوانٍ. احسب: (أ) العجلة التي يتحرك بها الجسم. (ب) كمية تحرك الجسم في نهاية الثانية الرابعة.',
-          modelAnswer: '(أ) العجلة: a = F / m = 200 / 50 = 4 m/s².\n(ب) السرعة النهائية: vf = 16 m/s، كمية التحرك: p = 800 kg.m/s.',
-          points: 3,
-          reference: 'صفحة ٨ - مسائل محلولة',
-          topic: 'حسابات كمية التحرك والعجلة'
-        },
-        {
-          id: 'essay-1',
-          displayNumber: 9,
-          type: 'essay',
-          text: 'علل لما يأتي: يُنصح بوضع حدود قصوى للسرعة عند المنحنيات الدائرية الخطرة على الطرق السريعة.',
-          modelAnswer: 'لأن القوة الجاذبة المركزية تتناسب طردياً مع مربع السرعة (F = mv²/r)، فعند زيادة السرعة تحتاج السيارة لقوة احتكاك أكبر للبقاء في المسار الدائري.',
-          points: 2,
-          reference: 'صفحة ٧ - استنتاجات الدرس',
-          topic: 'الحركة الدائرية المنتظمة'
-        }
-      ]
-    }
-  }
-};
-
-const INITIAL_SUBMISSIONS = [
-  {
-    id: 'sub-101',
-    examId: '405',
-    studentName: 'يوسف أحمد عبد الرحمن',
-    studentCode: 'STD-104',
-    modelLetter: 'أ',
-    objectiveScore: 7,
-    maxObjectiveScore: 7,
-    essayScore: 5,
-    maxEssayScore: 5,
-    weakTopics: [],
-    mode: 'مساعد السنتر',
-    submittedAt: '05:14 م'
-  },
-  {
-    id: 'sub-102',
-    examId: '405',
-    studentName: 'مريم طارق محمود',
-    studentCode: 'STD-118',
-    modelLetter: 'ب',
-    objectiveScore: 5,
-    maxObjectiveScore: 7,
-    essayScore: 4,
-    maxEssayScore: 5,
-    weakTopics: ['الحركة الدائرية المنتظمة', 'القوة الجاذبة المركزية'],
-    mode: 'QR الطالب',
-    submittedAt: '05:22 م'
-  },
-  {
-    id: 'sub-103',
-    examId: '405',
-    studentName: 'عمر خالد السعيد',
-    studentCode: 'STD-129',
-    modelLetter: 'أ',
-    objectiveScore: 4,
-    maxObjectiveScore: 7,
-    essayScore: 3,
-    maxEssayScore: 5,
-    weakTopics: ['قانون نيوتن الثاني', 'كمية التحرك'],
-    mode: 'مساعد السنتر',
-    submittedAt: '05:31 م'
-  }
-];
-
-// ============================================================================
-// 5. MAIN APPLICATION COMPONENT
+// 3. MAIN APPLICATION COMPONENT
 // ============================================================================
 const STORAGE_KEYS = {
-  AUTH_USER: 'mueen_auth_teacher_v1',
-  REGISTERED_USERS: 'mueen_registered_teachers_v1',
-  BRANDING: 'mueen_teacher_branding_v1'
+  AUTH_USER: 'mueen_auth_teacher_v2',
+  REGISTERED_USERS: 'mueen_registered_teachers_v2',
+  BRANDING: 'mueen_teacher_branding_v2'
 };
 
 export default function App() {
@@ -506,18 +245,19 @@ export default function App() {
   const [plan, setPlan] = useState('free');
   const [checkoutPlan, setCheckoutPlan] = useState(null);
 
+  // Clean Teacher Profile — no fake phone number or fake center name pre-filled
   const [teacherProfile, setTeacherProfile] = useState(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.BRANDING);
       if (saved) return JSON.parse(saved);
     } catch {}
     return {
-      title: 'مستر',
-      name: 'أحمد محمود المنشاوي',
-      subject: 'الفيزياء والعلوم المتكاملة',
-      gradeLevels: 'الصف الأول والثاني والثالث الثانوي',
-      phone: '01098765432',
-      centerName: 'أكاديمية النخبة التعليمية',
+      title: 'أستاذ',
+      name: '',
+      subject: '',
+      gradeLevels: '',
+      phone: '',
+      centerName: '',
       logoDataUrl: '',
       headerStyle: 'modern'
     };
@@ -549,13 +289,13 @@ export default function App() {
     try {
       localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(userObj));
     } catch {}
-    if (userObj.name || userObj.subject) {
-      updateTeacherProfile(prev => ({
-        ...prev,
-        name: userObj.name || prev.name,
-        subject: userObj.subject || prev.subject
-      }));
-    }
+
+    updateTeacherProfile(prev => ({
+      ...prev,
+      name: userObj.name || prev.name,
+      subject: userObj.subject || prev.subject
+    }));
+
     showToast(`أهلاً بك يا ${userObj.name || 'أستاذنا الفاضل'}! حسابك مفعل الآن.`);
     setActiveTab(postAuthTargetTab || 'generator');
   };
@@ -570,21 +310,19 @@ export default function App() {
     showToast('تم تسجيل الخروج بنجاح.');
   };
 
-  const [exams, setExams] = useState([INITIAL_SAMPLE_EXAM]);
-  const [selectedExamId, setSelectedExamId] = useState('405');
-  const [generatedExam, setGeneratedExam] = useState(null);
+  // Start with ZERO sample exams and ZERO fake student grades
+  const [exams, setExams] = useState([]);
+  const [selectedExamId, setSelectedExamId] = useState(null);
 
   const currentExam = useMemo(
-    () => (generatedExam && generatedExam.id === selectedExamId
-      ? generatedExam
-      : (exams.find(e => e.id === selectedExamId) || exams[0])),
-    [generatedExam, exams, selectedExamId]
+    () => exams.find(e => e.id === selectedExamId) || exams[0] || null,
+    [exams, selectedExamId]
   );
 
-  const [submissions, setSubmissions] = useState(INITIAL_SUBMISSIONS);
+  const [submissions, setSubmissions] = useState([]);
   const examSubmissions = useMemo(
-    () => submissions.filter(s => s.examId === currentExam.id),
-    [submissions, currentExam.id]
+    () => (currentExam ? submissions.filter(s => s.examId === currentExam.id) : []),
+    [submissions, currentExam]
   );
 
   const handleAddSubmission = (newSub) => {
@@ -604,26 +342,26 @@ export default function App() {
   };
 
   const handleExportExcel = () => {
+    if (!currentExam) return;
     const rows = examSubmissions.map((s, idx) => ({
       'م': idx + 1,
-      'كود الطالب': s.studentCode,
       'اسم الطالب': s.studentName,
+      'رقم هاتف ولي الأمر': s.parentPhone || 'غير مسجل',
       'النموذج': `نموذج ${s.modelLetter}`,
       'درجة الموضوعي': `${s.objectiveScore} / ${s.maxObjectiveScore}`,
       'درجة المقالي': `${s.essayScore} / ${s.maxEssayScore}`,
       'المجموع الكلي': s.objectiveScore + s.essayScore,
       'الدرجة النهائية من': s.maxObjectiveScore + s.maxEssayScore,
       'نقاط الضعف والدروس للمراجعة': s.weakTopics.length ? s.weakTopics.join('، ') : 'ممتاز - لا يوجد',
-      'طريقة التصحيح': s.mode,
-      'وقت التسليم': s.submittedAt
+      'وقت الرصد': s.submittedAt
     }));
 
     if (window.XLSX) {
       const ws = window.XLSX.utils.json_to_sheet(rows);
       ws['!cols'] = [
-        { wch: 5 }, { wch: 14 }, { wch: 26 }, { wch: 12 },
+        { wch: 5 }, { wch: 26 }, { wch: 18 }, { wch: 12 },
         { wch: 15 }, { wch: 14 }, { wch: 14 }, { wch: 16 },
-        { wch: 32 }, { wch: 16 }, { wch: 12 }
+        { wch: 32 }, { wch: 12 }
       ];
       const wb = window.XLSX.utils.book_new();
       if (!wb.Workbook) wb.Workbook = {};
@@ -646,10 +384,10 @@ export default function App() {
 
   const navItems = [
     { id: 'landing', label: 'الرئيسية والباقات', desc: 'نظرة عامة وخطط الاشتراك', icon: Award, protected: false },
-    { id: 'generator', label: 'مولّد الامتحانات الذكي', desc: 'توليد الأسئلة من الدرس أو PDF', icon: Sparkles, protected: true },
-    { id: 'preview', label: 'معاينة وطباعة الامتحان', desc: 'تصدير Word و PDF للنماذج', icon: Printer, protected: true },
-    { id: 'branding', label: 'هوية المدرس والسنتر', desc: 'تخصيص اللوجو والترويسة', icon: LayoutTemplate, protected: true },
-    { id: 'grading', label: 'التصحيح الآلي والـ QR', desc: 'رصد درجات الطلاب بسرعة', icon: QrCode, protected: true },
+    { id: 'generator', label: 'مولّد الامتحانات الذكي', desc: 'إعداد وتوليد أسئلة الامتحان', icon: Sparkles, protected: true },
+    { id: 'preview', label: 'معاينة وطباعة الامتحان', desc: 'طباعة وتصدير Word و PDF', icon: Printer, protected: true },
+    { id: 'branding', label: 'هوية المدرس', desc: 'بيانات المعلم واللوجو وتصميم الورقة', icon: LayoutTemplate, protected: true },
+    { id: 'grading', label: 'التصحيح الذكي', desc: 'رصد درجات الطلاب بالسرعة الفائقة', icon: QrCode, protected: true },
     { id: 'results', label: 'كشف الدرجات و Excel', desc: 'التقارير ورسائل ولي الأمر', icon: FileSpreadsheet, protected: true }
   ];
 
@@ -682,7 +420,6 @@ export default function App() {
       {/* Sleek Full-Width Header with 3-Bar Hamburger Menu */}
       <header className="sticky top-0 z-40 w-full bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-2xs">
         <div className="w-full px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
-          {/* Right Side: 3-Bar Hamburger Button + Brand Logo */}
           <div className="flex items-center gap-3">
             <button
               onClick={() => setIsDrawerOpen(true)}
@@ -711,7 +448,6 @@ export default function App() {
             </button>
           </div>
 
-          {/* Left Side: Account Badge & Auth Button */}
           <div className="flex items-center gap-2.5 shrink-0">
             {authUser ? (
               <>
@@ -752,16 +488,13 @@ export default function App() {
       {/* Slide-Over Side Navigation Drawer (Triggered by 3-Bar Menu) */}
       {isDrawerOpen && (
         <div className="fixed inset-0 z-50 flex">
-          {/* Backdrop */}
           <div
             onClick={() => setIsDrawerOpen(false)}
             className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity"
           />
 
-          {/* Right Drawer Panel */}
           <aside className="relative z-10 w-80 max-w-[85vw] bg-white h-full shadow-2xl border-l border-slate-200 flex flex-col justify-between overflow-y-auto">
             <div className="p-5 space-y-6">
-              {/* Drawer Header */}
               <div className="flex items-center justify-between border-b border-slate-100 pb-4">
                 <div className="flex items-center gap-2.5">
                   <div className="w-9 h-9 rounded-xl bg-[#1E3A8A] text-white flex items-center justify-center">
@@ -780,7 +513,6 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Teacher Profile Card in Drawer */}
               {authUser ? (
                 <div className="bg-gradient-to-l from-blue-50 to-slate-50 border border-blue-100 rounded-2xl p-4 space-y-1.5">
                   <div className="flex items-center justify-between">
@@ -792,7 +524,9 @@ export default function App() {
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-500 truncate" dir="ltr">{authUser.email}</div>
-                  <div className="text-[11px] font-bold text-slate-700">{teacherProfile.subject}</div>
+                  <div className="text-[11px] font-bold text-slate-700">
+                    المادة: {teacherProfile.subject || authUser.subject || 'غير محددة'}
+                  </div>
                 </div>
               ) : (
                 <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
@@ -811,7 +545,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* Vertical Navigation List */}
               <nav className="space-y-1.5">
                 {navItems.map((item) => {
                   const Icon = item.icon;
@@ -846,7 +579,6 @@ export default function App() {
               </nav>
             </div>
 
-            {/* Drawer Footer */}
             <div className="p-5 border-t border-slate-100 space-y-2">
               {authUser && (
                 <button
@@ -885,28 +617,43 @@ export default function App() {
             profile={teacherProfile}
             setProfile={updateTeacherProfile}
             onSave={() => {
-              showToast('تم حفظ هوية المدرس وترويسة السنتر بنجاح! ستظهر تلقائياً في كل امتحان.');
+              showToast('تم حفظ بيانات المدرس بنجاح! ستظهر تلقائياً في كل امتحان.');
               setActiveTab('generator');
             }}
           />
         )}
 
-        {(activeTab === 'generator' || activeTab === 'preview') && authUser && (
-          <ExamGeneratorWizardView
+        {activeTab === 'generator' && authUser && (
+          <ExamGeneratorOnlyView
             plan={plan}
-            exams={exams}
-            currentExam={currentExam}
-            activeSubView={activeTab}
-            setActiveTab={setActiveTab}
-            setSelectedExamId={setSelectedExamId}
+            authUser={authUser}
+            teacherProfile={teacherProfile}
+            onOpenBranding={() => setActiveTab('branding')}
             onExamCreated={(newExam) => {
-              setGeneratedExam(newExam);
               setExams(prev => [newExam, ...prev]);
               setSelectedExamId(newExam.id);
               setActiveTab('preview');
-              showToast(`تم توليد الامتحان #${newExam.id} بنجاح بنماذج منع الغش!`);
+              showToast(`تم توليد امتحان "${newExam.title}" بنجاح! جاري نقلك لصفحة المعاينة والطباعة.`);
             }}
+            onUpgradeRequest={(customReason) =>
+              setCheckoutPlan({
+                name: 'الباقة الشهرية Pro',
+                price: '200 جنيه / شهر',
+                reason: typeof customReason === 'string' ? customReason : ''
+              })
+            }
+            showToast={showToast}
+          />
+        )}
+
+        {activeTab === 'preview' && authUser && (
+          <ExamPreviewPrintView
+            plan={plan}
+            exams={exams}
+            currentExam={currentExam}
+            setSelectedExamId={setSelectedExamId}
             teacherProfile={teacherProfile}
+            onGoToGenerator={() => setActiveTab('generator')}
             onOpenBranding={() => setActiveTab('branding')}
             onOpenGrading={() => setActiveTab('grading')}
             onUpgradeRequest={(customReason) =>
@@ -921,22 +668,14 @@ export default function App() {
         )}
 
         {activeTab === 'grading' && authUser && (
-          <HybridGradingView
+          <SmartGradingView
             exam={currentExam}
             exams={exams}
             setSelectedExamId={setSelectedExamId}
-            onToggleLock={(pin) => {
-              setExams(prev =>
-                prev.map(e => (e.id === currentExam.id ? { ...e, isLocked: !e.isLocked, pinCode: pin || e.pinCode } : e))
-              );
-              if (generatedExam && generatedExam.id === currentExam.id) {
-                setGeneratedExam(prev => ({ ...prev, isLocked: !prev.isLocked, pinCode: pin || prev.pinCode }));
-              }
-              showToast(currentExam.isLocked ? 'تم فتح استقبال الإجابات للطلاب' : 'تم إغلاق استقبال الإجابات برمز PIN');
-            }}
             onSubmitGrade={handleAddSubmission}
             gradedCount={examSubmissions.length}
             plan={plan}
+            onGoToGenerator={() => setActiveTab('generator')}
             onViewResults={() => setActiveTab('results')}
             showToast={showToast}
           />
@@ -952,11 +691,12 @@ export default function App() {
             onExportExcel={handleExportExcel}
             teacherProfile={teacherProfile}
             onGoToGrading={() => setActiveTab('grading')}
+            onGoToGenerator={() => setActiveTab('generator')}
           />
         )}
       </main>
 
-      {/* Checkout Modal */}
+      {/* Checkout Modal (Vodafone Cash Only - 01068309704) */}
       {checkoutPlan && (
         <CheckoutModal
           planInfo={checkoutPlan}
@@ -1080,7 +820,6 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
       return;
     }
 
-    // Strict Login Verification: Account MUST exist in registered users list with matching password
     const matchedUser = registeredUsers.find(u => u.email === normalizedEmail);
     if (!matchedUser) {
       const msg = 'هذا البريد الإلكتروني غير مسجّل لدينا. يرجى الضغط على "إنشاء حساب جديد" أولاً.';
@@ -1112,7 +851,7 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
           </h1>
           <p className="text-xs text-slate-500">
             {authMode === 'register'
-              ? 'أنشئ حسابك الشخصي لحفظ امتحاناتك وترويسة السنتر الخاصة بك'
+              ? 'أنشئ حسابك الشخصي لحفظ امتحاناتك وبياناتك الخاصة بك'
               : 'أدخل البريد الإلكتروني وكلمة المرور الخاصة بحسابك المسجّل'}
           </p>
         </div>
@@ -1161,7 +900,7 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="مثال: أ/ محمد عبد العزيز"
+                  placeholder="مثال: محمد جمال"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:border-[#1E3A8A] focus:outline-none"
                 />
               </div>
@@ -1172,7 +911,7 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
                   required
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
-                  placeholder="مثال: الفيزياء / اللغة العربية / الرياضيات"
+                  placeholder="مثال: الأحياء / الفيزياء / اللغة العربية"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:border-[#1E3A8A] focus:outline-none"
                 />
               </div>
@@ -1234,7 +973,6 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
 function LandingPageView({ onStart, onOpenGrading, onSelectPlan }) {
   return (
     <div className="w-full space-y-16 pb-12">
-      {/* Hero Section */}
       <section className="relative w-full overflow-hidden bg-gradient-to-b from-[#1E3A8A] via-[#1E3A8A] to-blue-950 text-white pt-14 pb-20">
         <div className="w-full px-4 sm:px-8 lg:px-14 relative z-10">
           <div className="max-w-5xl mx-auto text-center space-y-6">
@@ -1265,12 +1003,11 @@ function LandingPageView({ onStart, onOpenGrading, onSelectPlan }) {
                 className="w-full sm:w-auto px-7 py-4 rounded-2xl bg-white/10 hover:bg-white/20 text-white border border-white/25 font-bold text-base flex items-center justify-center gap-2 transition-all cursor-pointer"
               >
                 <QrCode className="w-5 h-5 text-[#10B981]" />
-                <span>تجربة التصحيح السريع بالـ QR</span>
+                <span>تجربة التصحيح الذكي</span>
               </button>
             </div>
           </div>
 
-          {/* 4-Step Interactive Workflow Showcase */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 mt-16">
             {[
               {
@@ -1287,14 +1024,14 @@ function LandingPageView({ onStart, onOpenGrading, onSelectPlan }) {
               },
               {
                 step: '٣',
-                title: 'اطبع Word بلوجو السنتر',
-                desc: 'ترويسة احترافية باسمك ولوجو السنتر وكود QR جاهز للطباعة الفورية.',
+                title: 'اطبع Word ببياناتك',
+                desc: 'ورقة امتحان احترافية باسمك ولوجو السنتر وكود QR جاهزة للطباعة الفورية.',
                 icon: Printer
               },
               {
                 step: '٤',
                 title: 'تصحيح فوري وشيت Excel',
-                desc: 'امسح الـ QR أو أدخل إجابات الورق في ١٠ ثوانٍ وأرسل تقرير واتساب لولي الأمر.',
+                desc: 'ارصد درجات الطلاب في ثوانٍ وأرسل تقرير واتساب لولي الأمر مباشرة.',
                 icon: FileSpreadsheet
               }
             ].map((card) => {
@@ -1319,7 +1056,6 @@ function LandingPageView({ onStart, onOpenGrading, onSelectPlan }) {
         </div>
       </section>
 
-      {/* Pricing Section */}
       <section className="w-full px-4 sm:px-8 lg:px-14">
         <div className="text-center max-w-2xl mx-auto space-y-3 mb-12">
           <span className="text-xs font-extrabold uppercase tracking-wider px-3 py-1 rounded-full bg-blue-100 text-[#1E3A8A]">
@@ -1327,12 +1063,11 @@ function LandingPageView({ onStart, onOpenGrading, onSelectPlan }) {
           </span>
           <h2 className="text-3xl sm:text-4xl font-black text-[#1E3A8A]">اختر الباقة المناسبة لعدد طلابك</h2>
           <p className="text-slate-600 text-sm sm:text-base">
-            ابدأ مجاناً بدون بطاقة بنكية، واشترك بسهولة عبر فودافون كاش أو إنستاباي في دقائق
+            ابدأ مجاناً بدون بطاقة بنكية، واشترك بسهولة عبر فودافون كاش في دقائق
           </p>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 items-stretch">
-          {/* Plan 1: Free Trial */}
           <div className="bg-white rounded-3xl p-8 border border-slate-200 shadow-xs flex flex-col justify-between">
             <div className="space-y-5">
               <div>
@@ -1358,7 +1093,6 @@ function LandingPageView({ onStart, onOpenGrading, onSelectPlan }) {
             </button>
           </div>
 
-          {/* Plan 2: Monthly Pro */}
           <div className="bg-white rounded-3xl p-8 border-2 border-[#1E3A8A] shadow-xl relative flex flex-col justify-between">
             <div className="absolute -top-3.5 right-8 bg-[#1E3A8A] text-white text-xs font-extrabold px-4 py-1 rounded-full">
               الأكثر طلباً للمعلمين
@@ -1384,11 +1118,10 @@ function LandingPageView({ onStart, onOpenGrading, onSelectPlan }) {
               onClick={() => onSelectPlan({ name: 'الباقة الشهرية', price: '200 جنيه / شهر' })}
               className="mt-8 w-full py-3.5 px-5 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-extrabold text-sm shadow-md transition-colors cursor-pointer"
             >
-              اشترك الآن (فودافون كاش / إنستاباي)
+              اشترك الآن (فودافون كاش)
             </button>
           </div>
 
-          {/* Plan 3: Term Bundle (4 Months) */}
           <div className="bg-gradient-to-b from-emerald-50/80 to-white rounded-3xl p-8 border-2 border-[#10B981] shadow-lg relative flex flex-col justify-between">
             <div className="absolute -top-3.5 right-8 bg-[#10B981] text-slate-950 text-xs font-black px-4 py-1 rounded-full">
               وفّر 200 جنيه (شهر مجاني)
@@ -1425,14 +1158,13 @@ function LandingPageView({ onStart, onOpenGrading, onSelectPlan }) {
 }
 
 // ============================================================================
-// CHECKOUT MODAL
+// CHECKOUT MODAL (VODAFONE CASH ONLY — 01068309704)
 // ============================================================================
 function CheckoutModal({ planInfo, authUser, teacherProfile, onClose }) {
-  const [teacherEmail, setTeacherEmail] = useState(authUser?.email || 'teacher@mueen-edu.com');
-  const [paymentMethod, setPaymentMethod] = useState('vodafone');
+  const [teacherEmail, setTeacherEmail] = useState(authUser?.email || '');
 
   const whatsappMessage = encodeURIComponent(
-    `السلام عليكم فريق منصة مُعِين 👋\nأرغب في تفعيل اشتراك: *${planInfo.name}* (${planInfo.price})\nالبريد الإلكتروني المسجّل: ${teacherEmail}\nالاسم: ${teacherProfile.title} / ${teacherProfile.name}\nطريقة التحويل: ${paymentMethod === 'vodafone' ? 'فودافون كاش' : 'إنستاباي InstaPay'}\n(مرفق صورة إيصال التحويل)`
+    `السلام عليكم فريق منصة مُعِين 👋\nأرغب في تفعيل اشتراك: *${planInfo.name}* (${planInfo.price})\nالبريد الإلكتروني المسجّل: ${teacherEmail}\nالاسم: ${teacherProfile.title} / ${teacherProfile.name || authUser?.name || ''}\nطريقة التحويل: فودافون كاش (01068309704)\n(مرفق صورة إيصال التحويل)`
   );
 
   return (
@@ -1440,7 +1172,7 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onClose }) {
       <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-5">
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <div>
-            <h3 className="font-black text-lg text-[#1E3A8A]">تفعيل الاشتراك</h3>
+            <h3 className="font-black text-lg text-[#1E3A8A]">تفعيل الاشتراك عبر فودافون كاش</h3>
             <p className="text-xs text-slate-500">{planInfo.name} — القيمة: <strong className="text-slate-900">{planInfo.price}</strong></p>
           </div>
           <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer">
@@ -1461,42 +1193,22 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onClose }) {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl">
-          <button
-            onClick={() => setPaymentMethod('vodafone')}
-            className={`py-2 px-3 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
-              paymentMethod === 'vodafone' ? 'bg-white text-rose-600 shadow-2xs' : 'text-slate-600'
-            }`}
+        <div className="bg-rose-50/70 border border-rose-200 rounded-xl p-4 space-y-2.5 text-sm">
+          <div className="flex items-center justify-between">
+            <span className="font-black text-rose-700 text-xs">وسيلة الدفع المعتمدة: فودافون كاش (Vodafone Cash)</span>
+          </div>
+          <div className="font-bold text-slate-800">
+            ١. حوّل مبلغ <span className="text-rose-600 font-black">{planInfo.price}</span> إلى رقم فودافون كاش التالي:
+          </div>
+          <div
+            dir="ltr"
+            className="bg-white border-2 border-rose-300 rounded-xl p-3 text-center font-mono text-xl font-black text-[#1E3A8A] tracking-wider select-all"
           >
-            فودافون كاش (Vodafone Cash)
-          </button>
-          <button
-            onClick={() => setPaymentMethod('instapay')}
-            className={`py-2 px-3 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
-              paymentMethod === 'instapay' ? 'bg-white text-purple-700 shadow-2xs' : 'text-slate-600'
-            }`}
-          >
-            إنستاباي (InstaPay)
-          </button>
-        </div>
-
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2 text-sm">
-          {paymentMethod === 'vodafone' ? (
-            <>
-              <div className="font-bold text-slate-800">١. حوّل مبلغ <span className="text-rose-600 font-black">{planInfo.price}</span> إلى محفظة فودافون كاش:</div>
-              <div className="bg-white border border-slate-200 rounded-lg p-2.5 text-center font-mono text-lg font-black text-[#1E3A8A] tracking-wider select-all">
-                0100 555 8920
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="font-bold text-slate-800">١. حوّل مبلغ <span className="text-purple-700 font-black">{planInfo.price}</span> عبر تطبيق InstaPay إلى عنوان الدفع:</div>
-              <div className="bg-white border border-slate-200 rounded-lg p-2.5 text-center font-mono text-base font-black text-[#1E3A8A] select-all">
-                mueen.edu@instapay
-              </div>
-            </>
-          )}
-          <p className="text-xs text-slate-500">٢. احتفظ بلقطة شاشة (Screenshot) لإيصال التحويل ثم اضغط على زر واتساب بالأسفل للتفعيل الفوري.</p>
+            01068309704
+          </div>
+          <p className="text-xs text-slate-600">
+            ٢. احتفظ بلقطة شاشة (Screenshot) لإيصال التحويل ثم اضغط على زر واتساب بالأسفل للتفعيل الفوري.
+          </p>
         </div>
 
         <div>
@@ -1505,6 +1217,7 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onClose }) {
             type="email"
             value={teacherEmail}
             onChange={(e) => setTeacherEmail(e.target.value)}
+            placeholder="teacher@example.com"
             className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-[#1E3A8A]"
             dir="ltr"
           />
@@ -1512,7 +1225,7 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onClose }) {
 
         <div className="pt-1">
           <a
-            href={`https://wa.me/201005558920?text=${whatsappMessage}`}
+            href={`https://wa.me/201068309704?text=${whatsappMessage}`}
             target="_blank"
             rel="noreferrer"
             className="w-full flex items-center justify-center gap-2 bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black py-3.5 px-4 rounded-xl text-sm shadow-md transition-all"
@@ -1527,7 +1240,7 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onClose }) {
 }
 
 // ============================================================================
-// MODULE 2: ONE-TIME TEACHER BRANDING PROFILE
+// MODULE 2: TEACHER IDENTITY PROFILE (CLEAN & DISTINCT HEADER STYLES)
 // ============================================================================
 function TeacherBrandingView({ profile, setProfile, onSave }) {
   const handleLogoUpload = (e) => {
@@ -1544,9 +1257,9 @@ function TeacherBrandingView({ profile, setProfile, onSave }) {
     <div className="w-full px-4 sm:px-8 lg:px-14 py-8 space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-black text-[#1E3A8A]">هوية المدرس وترويسة السنتر (مرة واحدة)</h1>
+          <h1 className="text-2xl sm:text-3xl font-black text-[#1E3A8A]">هوية المدرس وبيانات ورقة الامتحان</h1>
           <p className="text-sm text-slate-600 mt-1">
-            احفظ بياناتك ولوجو السنتر مرة واحدة ليتم طباعتها تلقائياً على رأس كل امتحان وملف Word.
+            أدخل بياناتك الشخصية ولوجو السنتر (اختياري) واختر شكل رأس ورقة الامتحان المناسب لك.
           </p>
         </div>
       </div>
@@ -1559,10 +1272,10 @@ function TeacherBrandingView({ profile, setProfile, onSave }) {
               <select
                 value={profile.title}
                 onChange={(e) => setProfile({ ...profile, title: e.target.value })}
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold bg-white focus:border-[#1E3A8A] focus:outline-none"
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold focus:border-[#1E3A8A] focus:outline-none"
               >
-                <option value="مستر">مستر</option>
                 <option value="أستاذ">أستاذ</option>
+                <option value="مستر">مستر</option>
                 <option value="دكتور">دكتور</option>
                 <option value="مهندس">مهندس</option>
               </select>
@@ -1573,6 +1286,7 @@ function TeacherBrandingView({ profile, setProfile, onSave }) {
                 type="text"
                 value={profile.name}
                 onChange={(e) => setProfile({ ...profile, name: e.target.value })}
+                placeholder="اكتب اسمك كما سيظهر في الورقة"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold focus:border-[#1E3A8A] focus:outline-none"
               />
             </div>
@@ -1585,15 +1299,17 @@ function TeacherBrandingView({ profile, setProfile, onSave }) {
                 type="text"
                 value={profile.subject}
                 onChange={(e) => setProfile({ ...profile, subject: e.target.value })}
+                placeholder="مثال: الأحياء / الفيزياء"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:border-[#1E3A8A] focus:outline-none"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">اسم السنتر أو الأكاديمية</label>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">اسم السنتر أو المدرسة (اختياري)</label>
               <input
                 type="text"
                 value={profile.centerName}
                 onChange={(e) => setProfile({ ...profile, centerName: e.target.value })}
+                placeholder="اتركه فارغاً أو اكتب اسم السنتر"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:border-[#1E3A8A] focus:outline-none"
               />
             </div>
@@ -1601,21 +1317,23 @@ function TeacherBrandingView({ profile, setProfile, onSave }) {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">المراحل الدراسية</label>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">المراحل الدراسية (اختياري)</label>
               <input
                 type="text"
                 value={profile.gradeLevels}
                 onChange={(e) => setProfile({ ...profile, gradeLevels: e.target.value })}
+                placeholder="مثال: المرحلة الثانوية"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:border-[#1E3A8A] focus:outline-none"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">رقم الهاتف / واتساب الحجز</label>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">رقم الهاتف / واتساب المدرس (اختياري)</label>
               <input
                 type="text"
                 dir="ltr"
                 value={profile.phone}
                 onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
+                placeholder="010XXXXXXXX"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold text-left focus:border-[#1E3A8A] focus:outline-none"
               />
             </div>
@@ -1627,7 +1345,7 @@ function TeacherBrandingView({ profile, setProfile, onSave }) {
               <label className="flex-1 flex items-center justify-center gap-2 border-2 border-dashed border-slate-300 hover:border-[#1E3A8A] rounded-xl p-4 cursor-pointer bg-slate-50 transition-colors">
                 <Upload className="w-5 h-5 text-[#1E3A8A]" />
                 <span className="text-xs font-bold text-slate-700">
-                  {profile.logoDataUrl ? 'تغيير الشعار المرفوع' : 'اضغط لرفع لوجو السنتر'}
+                  {profile.logoDataUrl ? 'تغيير الشعار المرفوع' : 'اضغط لرفع لوجو المدرس أو السنتر'}
                 </span>
                 <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
               </label>
@@ -1643,24 +1361,28 @@ function TeacherBrandingView({ profile, setProfile, onSave }) {
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-2">اختر تصميم ترويسة ورقة الامتحان:</label>
-            <div className="grid grid-cols-3 gap-3">
+            <label className="block text-xs font-bold text-slate-700 mb-2">اختر شكل تصميم رأس ورقة الامتحان:</label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {[
-                { id: 'modern', name: 'عصري مؤطّر', desc: 'إطار أزرق أنيق للسناتر' },
-                { id: 'classic', name: 'كلاسيكي رسمي', desc: 'تنسيق المدارس الرسمي' },
-                { id: 'minimal', name: 'موفر للحبر', desc: 'خفيف للتصوير الأبيض والأسود' }
+                { id: 'modern', name: 'عصري مؤطّر', desc: 'إطار أزرق مزدوج وشريط عنوان بارز' },
+                { id: 'classic', name: 'كلاسيكي رسمي', desc: 'جدول رسمي متناظر مثل امتحانات الوزارة' },
+                { id: 'minimal', name: 'موفر للحبر', desc: 'خط فاصل بسيط بدون خلفيات ملونة' }
               ].map((style) => (
                 <button
+                  type="button"
                   key={style.id}
                   onClick={() => setProfile({ ...profile, headerStyle: style.id })}
-                  className={`p-3 rounded-xl border-2 text-right transition-all cursor-pointer ${
+                  className={`p-3.5 rounded-xl border-2 text-right transition-all cursor-pointer ${
                     profile.headerStyle === style.id
-                      ? 'border-[#1E3A8A] bg-blue-50/60'
-                      : 'border-slate-200 hover:border-slate-300'
+                      ? 'border-[#1E3A8A] bg-blue-50/70 shadow-2xs'
+                      : 'border-slate-200 hover:border-slate-300 bg-white'
                   }`}
                 >
-                  <div className="font-extrabold text-xs text-[#1E3A8A]">{style.name}</div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">{style.desc}</div>
+                  <div className="flex items-center justify-between">
+                    <span className="font-extrabold text-xs text-[#1E3A8A]">{style.name}</span>
+                    {profile.headerStyle === style.id && <CheckCircle2 className="w-4 h-4 text-[#10B981]" />}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-1 leading-relaxed">{style.desc}</div>
                 </button>
               ))}
             </div>
@@ -1670,16 +1392,18 @@ function TeacherBrandingView({ profile, setProfile, onSave }) {
             onClick={onSave}
             className="w-full py-3.5 px-5 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-sm shadow-md transition-all cursor-pointer"
           >
-            حفظ الهوية وتطبيقها على كل الامتحانات
+            حفظ بيانات المدرس وتطبيقها على كل الامتحانات
           </button>
         </div>
 
         <div className="lg:col-span-5 space-y-3">
-          <div className="text-xs font-extrabold text-slate-500">معاينة حية للترويسة كما ستظهر في ورقة الامتحان:</div>
+          <div className="text-xs font-extrabold text-slate-600">
+            معاينة حية لشكل رأس الورقة ({profile.headerStyle === 'modern' ? 'عصري مؤطّر' : profile.headerStyle === 'classic' ? 'كلاسيكي رسمي' : 'موفر للحبر'}):
+          </div>
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
             <ExamHeaderRender
               profile={profile}
-              exam={{ id: '405', title: 'اختبار الشهر الأول', gradeLevel: 'الصف الأول الثانوي' }}
+              exam={{ id: '101', title: 'اختبار الشهر الأول', gradeLevel: 'الصف الأول الثانوي' }}
               modelLetter="أ"
             />
           </div>
@@ -1690,61 +1414,149 @@ function TeacherBrandingView({ profile, setProfile, onSave }) {
 }
 
 // ============================================================================
-// REUSABLE PRINTABLE EXAM HEADER COMPONENT
+// REUSABLE PRINTABLE EXAM HEADER COMPONENT (3 DISTINCT VISUAL LAYOUTS)
 // ============================================================================
 function ExamHeaderRender({ profile, exam, modelLetter }) {
-  const isClassic = profile.headerStyle === 'classic';
-  const isMinimal = profile.headerStyle === 'minimal';
+  const teacherDisplay = profile.name ? `${profile.title} / ${profile.name}` : 'بيانات المدرس';
+  const subjectDisplay = profile.subject || 'المادة الدراسية';
 
+  // DESIGN 2: CLASSIC OFFICIAL MINISTRY TABLE LAYOUT
+  if (profile.headerStyle === 'classic') {
+    return (
+      <div className="border-2 border-slate-900 bg-white text-slate-900">
+        <div className="grid grid-cols-12 border-b-2 border-slate-900">
+          {/* Right Column: Official Text */}
+          <div className="col-span-5 p-3.5 border-l-2 border-slate-900 flex flex-col justify-center space-y-1 text-right">
+            {profile.centerName && (
+              <div className="text-xs font-extrabold text-slate-700">{profile.centerName}</div>
+            )}
+            <div className="text-sm font-black text-slate-950">{teacherDisplay}</div>
+            <div className="text-xs font-bold text-slate-800">المادة: {subjectDisplay}</div>
+            {profile.phone && (
+              <div className="text-[11px] font-mono font-bold text-slate-700" dir="ltr">{profile.phone}</div>
+            )}
+          </div>
+
+          {/* Center Column: Exam Title & Model Box */}
+          <div className="col-span-4 p-3.5 border-l-2 border-slate-900 flex flex-col items-center justify-center text-center space-y-1.5">
+            <div className="text-sm font-black underline decoration-2 underline-offset-4">
+              {exam.title}
+            </div>
+            <div className="text-xs font-bold text-slate-700">{exam.gradeLevel}</div>
+            <span className="px-3 py-0.5 border-2 border-slate-900 font-black text-xs">
+              نموذج ({modelLetter})
+            </span>
+          </div>
+
+          {/* Left Column: Logo & QR */}
+          <div className="col-span-3 p-3 flex items-center justify-center gap-2">
+            {profile.logoDataUrl && (
+              <img src={profile.logoDataUrl} alt="Logo" className="w-12 h-12 object-contain" />
+            )}
+            <ExamQrCode value={`https://mueen.edu/grade/${exam.id}?m=${modelLetter}`} size={62} />
+          </div>
+        </div>
+
+        {/* Classic Student Info Row */}
+        <div className="grid grid-cols-2 divide-x divide-x-reverse divide-slate-900 text-xs font-bold bg-slate-50">
+          <div className="p-2.5">اسم الطالب: ...............................................</div>
+          <div className="p-2.5">المجموعة / الفصل: .....................................</div>
+        </div>
+      </div>
+    );
+  }
+
+  // DESIGN 3: MINIMAL INK-SAVING LAYOUT
+  if (profile.headerStyle === 'minimal') {
+    return (
+      <div className="pb-4 border-b-2 border-slate-800 bg-white text-slate-900 space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            {profile.logoDataUrl && (
+              <img src={profile.logoDataUrl} alt="Logo" className="w-12 h-12 object-contain grayscale" />
+            )}
+            <div>
+              <div className="text-base font-black text-slate-900">
+                {teacherDisplay} <span className="text-xs font-bold text-slate-600">— مادة {subjectDisplay}</span>
+              </div>
+              <div className="text-xs text-slate-600 flex flex-wrap items-center gap-2 mt-0.5">
+                {profile.centerName && <span>{profile.centerName}</span>}
+                {profile.centerName && profile.phone && <span>•</span>}
+                {profile.phone && <span dir="ltr" className="font-mono">{profile.phone}</span>}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <span className="px-2.5 py-1 border border-slate-800 rounded text-xs font-black">
+              نموذج ({modelLetter})
+            </span>
+            <ExamQrCode value={`https://mueen.edu/grade/${exam.id}?m=${modelLetter}`} size={58} />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-300 text-xs">
+          <div className="font-black text-sm">{exam.title} ({exam.gradeLevel})</div>
+          <div className="font-bold text-slate-700">اسم الطالب: .................................................</div>
+        </div>
+      </div>
+    );
+  }
+
+  // DESIGN 1: MODERN FRAMED CENTER STYLE (DEFAULT)
   return (
-    <div
-      className={`p-4 rounded-xl ${
-        isMinimal
-          ? 'border-b-2 border-slate-800'
-          : isClassic
-          ? 'border-2 border-slate-900 bg-slate-50/40'
-          : 'border-2 border-[#1E3A8A] bg-gradient-to-l from-blue-50/50 to-white'
-      }`}
-    >
-      <div className="flex items-center justify-between gap-3 border-b border-slate-300 pb-3">
+    <div className="rounded-2xl border-2 border-[#1E3A8A] overflow-hidden bg-white shadow-2xs">
+      <div className="bg-gradient-to-l from-[#1E3A8A] to-blue-800 text-white px-4 py-2 flex items-center justify-between text-xs font-extrabold">
+        <span>{profile.centerName || 'ورقة اختبار وتقييم'}</span>
+        <span>{subjectDisplay} • {exam.gradeLevel}</span>
+      </div>
+
+      <div className="p-4 flex items-center justify-between gap-3 bg-blue-50/30 border-b border-blue-100">
         <div className="flex items-center gap-3">
           {profile.logoDataUrl ? (
-            <img src={profile.logoDataUrl} alt="Logo" className="w-14 h-14 object-contain rounded-lg border border-slate-200 bg-white p-1" />
+            <img src={profile.logoDataUrl} alt="Logo" className="w-14 h-14 object-contain rounded-xl border border-slate-200 bg-white p-1" />
           ) : (
-            <div className="w-14 h-14 rounded-xl bg-[#1E3A8A] text-white flex flex-col items-center justify-center font-black text-xs shrink-0">
-              <span>مُعِين</span>
-              <span className="text-[10px] text-emerald-300">LOGO</span>
+            <div className="w-12 h-12 rounded-xl bg-[#1E3A8A]/10 text-[#1E3A8A] flex items-center justify-center font-black text-sm shrink-0 border border-blue-200">
+              <GraduationCap className="w-6 h-6" />
             </div>
           )}
           <div>
-            <div className="text-xs font-bold text-slate-500">{profile.centerName}</div>
             <div className="text-base sm:text-lg font-black text-[#1E3A8A]">
-              {profile.title} / {profile.name}
+              {teacherDisplay}
             </div>
-            <div className="text-xs font-bold text-slate-700">
-              مادة: {profile.subject} • <span dir="ltr">{profile.phone}</span>
+            <div className="text-xs font-bold text-slate-600 flex flex-wrap items-center gap-2">
+              <span>مادة: {subjectDisplay}</span>
+              {profile.phone && (
+                <>
+                  <span>•</span>
+                  <span dir="ltr" className="font-mono text-slate-800">{profile.phone}</span>
+                </>
+              )}
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-2.5">
           <div className="text-center">
-            <div className="px-3 py-1 rounded-lg bg-[#1E3A8A] text-white font-black text-sm">
+            <div className="px-3.5 py-1.5 rounded-xl bg-[#10B981] text-slate-950 font-black text-sm shadow-2xs">
               نموذج ({modelLetter})
             </div>
-            <div className="text-[11px] font-mono font-bold text-slate-500 mt-1">كود #{exam.id}</div>
           </div>
-          <ExamQrCode value={`https://mueen.edu/grade/${exam.id}?m=${modelLetter}`} size={68} />
+          <ExamQrCode value={`https://mueen.edu/grade/${exam.id}?m=${modelLetter}`} size={66} />
         </div>
       </div>
 
-      <div className="pt-3 space-y-2.5">
+      <div className="p-3.5 space-y-2.5 bg-white">
         <div className="text-center font-black text-sm sm:text-base text-slate-900">
-          {exam.title} ({exam.gradeLevel})
+          {exam.title}
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-bold text-slate-700 pt-1">
-          <div className="border-b border-dashed border-slate-400 pb-1">اسم الطالب: ....................................................</div>
-          <div className="border-b border-dashed border-slate-400 pb-1">كود الطالب / المجموعة: ....................................</div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-bold text-slate-700 pt-1">
+          <div className="bg-slate-50 px-3 py-2 rounded-lg border border-slate-200">
+            اسم الطالب: ....................................................
+          </div>
+          <div className="bg-slate-50 px-3 py-2 rounded-lg border border-slate-200">
+            المجموعة / رقم الهاتف: ...................................
+          </div>
         </div>
       </div>
     </div>
@@ -1752,33 +1564,29 @@ function ExamHeaderRender({ profile, exam, modelLetter }) {
 }
 
 // ============================================================================
-// MODULE 3 & 4: SMART EXAM GENERATOR WIZARD + .DOCX & PDF EXPORT ENGINE
+// MODULE 3: EXAM GENERATOR ONLY VIEW (NO SIDE PREVIEW, REQUIRED TITLE, AUTO SUBJECT)
 // ============================================================================
-function ExamGeneratorWizardView({
+function ExamGeneratorOnlyView({
   plan,
-  exams,
-  currentExam,
-  activeSubView,
-  setActiveTab,
-  setSelectedExamId,
-  onExamCreated,
+  authUser,
   teacherProfile,
   onOpenBranding,
-  onOpenGrading,
+  onExamCreated,
   onUpgradeRequest,
   showToast
 }) {
   const [step, setStep] = useState(1);
-  const [examTitle, setExamTitle] = useState('اختبار شامل على كمية التحرك وقانون نيوتن الثاني');
+  // Required Exam Title — starts empty so teacher must enter it
+  const [examTitle, setExamTitle] = useState('');
   const [gradeLevel, setGradeLevel] = useState('الصف الأول الثانوي');
+  const autoSubject = teacherProfile.subject || authUser?.subject || '';
+
   const [sourceMode, setSourceMode] = useState('pdf');
   const [uploadedFile, setUploadedFile] = useState(null);
   const [verifiedPdfPages, setVerifiedPdfPages] = useState(null);
   const [isVerifyingPdf, setIsVerifyingPdf] = useState(false);
   const [pdfErrorBanner, setPdfErrorBanner] = useState('');
-  const [sourceText, setSourceText] = useState(
-    'كمية التحرك الخطي (p) هي حاصل ضرب كتلة الجسم (m) في سرعته (v)، وتقاس بوحدة kg.m/s. ينص قانون نيوتن الثاني على أن القوة المحصلة المؤثرة على جسم تساوي المعدل الزمني للتغير في كمية تحركه (F = m.a).'
-  );
+  const [sourceText, setSourceText] = useState('');
 
   const [preset, setPreset] = useState('monthly_exam');
   const [questionCount, setQuestionCount] = useState(10);
@@ -1787,10 +1595,6 @@ function ExamGeneratorWizardView({
 
   const [variantsCount, setVariantsCount] = useState(plan === 'free' ? 1 : 3);
   const [isGenerating, setIsGenerating] = useState(false);
-
-  const [previewModel, setPreviewModel] = useState('أ');
-  const [showAnswerKeyInPreview, setShowAnswerKeyInPreview] = useState(false);
-  const [isExportingDocx, setIsExportingDocx] = useState(false);
 
   useEffect(() => {
     if (plan === 'free') {
@@ -1814,12 +1618,6 @@ function ExamGeneratorWizardView({
     setCustomConfig(prev => ({ ...prev, totalQuestions: num }));
   };
 
-  useEffect(() => {
-    if (!currentExam.variants[previewModel]) {
-      setPreviewModel('أ');
-    }
-  }, [currentExam, previewModel]);
-
   const handleSourceFileUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1836,7 +1634,7 @@ function ExamGeneratorWizardView({
           setUploadedFile(null);
           setVerifiedPdfPages(null);
           e.target.value = '';
-          const errMsg = `تم رفض الملف: عدد صفحات الملف (${pages} صفحة) يتجاوز الحد الأقصى المسموح به في الخطة المجانية (15 صفحة كحد أقصى).`;
+          const errMsg = `تم رفض الملف: عدد صفحات الملف (${pages} صفحة) يتجاوز الحد الأقصى المسموح به (15 صفحة كحد أقصى).`;
           setPdfErrorBanner(errMsg);
           showToast(errMsg, 'error');
           return;
@@ -1844,7 +1642,7 @@ function ExamGeneratorWizardView({
 
         setUploadedFile(file);
         setVerifiedPdfPages(pages);
-        showToast(`تم التحقق من الملف بنجاح (${pages} صفحات) وتجهيزه للتوليد المقيّد بالمصدر.`);
+        showToast(`تم التحقق من الملف بنجاح (${pages} صفحات) وتجهيزه للتوليد.`);
       } catch (err) {
         setUploadedFile(null);
         setVerifiedPdfPages(null);
@@ -1859,33 +1657,522 @@ function ExamGeneratorWizardView({
     }
   };
 
+  const handleNextToStep2 = () => {
+    if (!examTitle.trim()) {
+      showToast('يرجى إدخال اسم الامتحان أولاً قبل المتابعة!', 'error');
+      return;
+    }
+    if (sourceMode === 'paste' && !sourceText.trim()) {
+      showToast('يرجى لصق نص الدرس أو رفع ملف PDF/صورة أولاً!', 'error');
+      return;
+    }
+    if (sourceMode !== 'paste' && !uploadedFile) {
+      showToast('يرجى رفع ملف الدرس (PDF أو صورة) أولاً!', 'error');
+      return;
+    }
+    setStep(2);
+  };
+
   const handleGenerate = async () => {
+    if (!examTitle.trim()) {
+      showToast('اسم الامتحان مطلوب! يرجى كتابة عنوان الامتحان.', 'error');
+      setStep(1);
+      return;
+    }
     if (pdfErrorBanner) {
       showToast(pdfErrorBanner, 'error');
       return;
     }
+
     setIsGenerating(true);
     try {
       const effectiveCount = plan === 'free' ? Math.min(15, questionCount) : questionCount;
       const created = await MuEenBackendService.generateExamFromSource({
         sourceText,
         uploadedFile,
-        subject: teacherProfile.subject,
+        subject: autoSubject,
         preset,
         customConfig: { ...customConfig, totalQuestions: effectiveCount },
         questionCount: effectiveCount,
         variantsCount: plan === 'free' ? 1 : variantsCount,
-        examTitle,
-        gradeLevel
+        examTitle: examTitle.trim(),
+        gradeLevel: gradeLevel.trim() || 'المرحلة الثانوية'
       });
       onExamCreated(created);
-      setPreviewModel('أ');
     } catch (err) {
       showToast(err?.message || 'حدث خطأ أثناء توليد الأسئلة', 'error');
     } finally {
       setIsGenerating(false);
     }
   };
+
+  return (
+    <div className="w-full px-4 sm:px-8 lg:px-14 py-8">
+      <div className="max-w-3xl mx-auto space-y-6">
+        {/* Top Teacher Info Bar */}
+        <div className="bg-white rounded-2xl p-4 border border-slate-200 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#1E3A8A] flex items-center justify-center font-black">
+              <GraduationCap className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-xs text-slate-500">المعلم والمادة المسجّلة:</div>
+              <div className="font-extrabold text-sm text-slate-900">
+                {teacherProfile.title} / {teacherProfile.name || authUser?.name} — <span className="text-[#1E3A8A]">{autoSubject || 'لم تُحدد المادة'}</span>
+              </div>
+            </div>
+          </div>
+
+          <button
+            onClick={onOpenBranding}
+            className="text-xs font-bold text-[#1E3A8A] bg-blue-50 hover:bg-blue-100 px-3.5 py-2 rounded-xl transition-colors cursor-pointer"
+          >
+            تعديل بيانات المدرس واللوجو
+          </button>
+        </div>
+
+        {/* Dedicated Exam Generator Card */}
+        <div className="bg-white rounded-3xl border border-slate-200 shadow-md overflow-hidden">
+          <div className="bg-[#1E3A8A] text-white p-6">
+            <h1 className="font-black text-xl sm:text-2xl flex items-center gap-2.5">
+              <Sparkles className="w-6 h-6 text-[#10B981]" />
+              <span>مولّد الامتحانات الذكي</span>
+            </h1>
+            <p className="text-xs sm:text-sm text-blue-200 mt-1">
+              أدخل اسم الامتحان وارفع محتوى الدرس وسيتم نقلك تلقائياً لشاشة المعاينة والطباعة فور التوليد
+            </p>
+
+            <div className="grid grid-cols-3 gap-2.5 mt-5">
+              {[
+                { num: 1, title: '١. بيانات ومصدر الامتحان' },
+                { num: 2, title: '٢. القالب وعدد الأسئلة' },
+                { num: 3, title: '٣. النماذج والتوليد' }
+              ].map((s) => (
+                <button
+                  key={s.num}
+                  onClick={() => setStep(s.num)}
+                  className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                    step === s.num
+                      ? 'bg-[#10B981] text-slate-950 shadow-sm'
+                      : 'bg-white/10 text-blue-100 hover:bg-white/20'
+                  }`}
+                >
+                  {s.title}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="p-6 sm:p-8 space-y-5">
+            {step === 1 && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-extrabold text-slate-800 mb-1.5">
+                      اسم الامتحان <span className="text-rose-600">* (إلزامي)</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={examTitle}
+                      onChange={(e) => setExamTitle(e.target.value)}
+                      placeholder="مثال: اختبار الشهر الأول على الفصل الثاني"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold focus:border-[#1E3A8A] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-extrabold text-slate-800 mb-1.5">
+                      المادة الدراسية (تلقائي من حسابك)
+                    </label>
+                    <input
+                      type="text"
+                      readOnly
+                      value={autoSubject}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-sm font-extrabold text-[#1E3A8A] cursor-not-allowed"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">الصف الدراسي</label>
+                  <input
+                    type="text"
+                    value={gradeLevel}
+                    onChange={(e) => setGradeLevel(e.target.value)}
+                    placeholder="مثال: الصف الأول الثانوي"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:border-[#1E3A8A] focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 bg-slate-100 p-1.5 rounded-xl">
+                  {[
+                    { id: 'pdf', label: 'ملف PDF', icon: FileText },
+                    { id: 'image', label: 'صور الكتاب', icon: ImageIcon },
+                    { id: 'paste', label: 'لصق نص الدرس', icon: BookOpen }
+                  ].map((m) => {
+                    const Icon = m.icon;
+                    return (
+                      <button
+                        type="button"
+                        key={m.id}
+                        onClick={() => {
+                          setSourceMode(m.id);
+                          setPdfErrorBanner('');
+                        }}
+                        className={`flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                          sourceMode === m.id ? 'bg-white text-[#1E3A8A] shadow-2xs' : 'text-slate-600'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4" />
+                        <span>{m.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {sourceMode !== 'paste' ? (
+                  <div className="space-y-3">
+                    <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 hover:border-[#1E3A8A] rounded-2xl p-7 bg-slate-50 cursor-pointer text-center space-y-2 transition-colors">
+                      <Upload className="w-9 h-9 text-[#1E3A8A]" />
+                      <div className="text-sm font-extrabold text-slate-800">
+                        {isVerifyingPdf
+                          ? 'جاري فحص عدد صفحات ملف PDF...'
+                          : uploadedFile
+                          ? `تم اختيار الملف: ${uploadedFile.name}`
+                          : sourceMode === 'pdf'
+                          ? 'اضغط لرفع ملف الدرس PDF (الحد الأقصى ١٥ صفحة)'
+                          : 'اضغط لرفع صور صفحات الكتاب أو المذكرة'}
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        {sourceMode === 'pdf'
+                          ? 'يتم التحقق تلقائياً من أن الملف لا يتجاوز 15 صفحة'
+                          : 'يدعم صور PNG و JPG بوضوح عالٍ'}
+                      </p>
+                      <input
+                        type="file"
+                        accept={sourceMode === 'pdf' ? '.pdf,application/pdf' : 'image/*'}
+                        onChange={handleSourceFileUpload}
+                        className="hidden"
+                      />
+                    </label>
+
+                    {verifiedPdfPages !== null && !pdfErrorBanner && (
+                      <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl px-3.5 py-2.5 text-xs font-extrabold">
+                        <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+                        <span>تم التحقق: {verifiedPdfPages} {verifiedPdfPages === 1 ? 'صفحة' : verifiedPdfPages <= 10 ? 'صفحات' : 'صفحة'} (مطابق للحد المسموح)</span>
+                      </div>
+                    )}
+
+                    {pdfErrorBanner && (
+                      <div className="flex items-start gap-2 bg-rose-50 border-2 border-rose-500 text-rose-900 rounded-xl p-3 text-xs font-extrabold leading-relaxed">
+                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <span>{pdfErrorBanner}</span>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">الصق نص الدرس أو الملخص هنا:</label>
+                    <textarea
+                      rows={6}
+                      value={sourceText}
+                      onChange={(e) => setSourceText(e.target.value)}
+                      placeholder="انسخ فقرات الدرس أو المذكرة هنا لتوليد أسئلة منها..."
+                      className="w-full p-3.5 rounded-xl border border-slate-300 text-sm leading-relaxed focus:border-[#1E3A8A] focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-emerald-900">
+                  <ShieldCheck className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                  <span>
+                    <strong>ضمان الالتزام بالمصدر:</strong> لن يتم توليد أي سؤال من خارج المحتوى المرفوع، مع إرفاق رقم الصفحة والفقرة بجانب كل سؤال.
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleNextToStep2}
+                  disabled={Boolean(pdfErrorBanner) || isVerifyingPdf}
+                  className="w-full py-3.5 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <span>التالي: اختيار القالب وعدد الأسئلة</span>
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            {step === 2 && (
+              <div className="space-y-4">
+                <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-extrabold text-[#1E3A8A]">عدد أسئلة الامتحان (من 5 إلى 60):</label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={5}
+                        max={plan === 'free' ? 15 : 60}
+                        value={questionCount}
+                        onChange={(e) => handleSelectQuestionCount(e.target.value)}
+                        className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-300 text-center font-mono font-black text-xs text-[#1E3A8A] focus:border-[#1E3A8A] focus:outline-none"
+                      />
+                      <span className="text-xs font-bold text-slate-600">سؤال</span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-2">
+                    {[10, 20, 30, 50].map((pillCount) => {
+                      const isLockedPill = plan === 'free' && pillCount > 15;
+                      const isSelected = questionCount === pillCount;
+                      return (
+                        <button
+                          type="button"
+                          key={pillCount}
+                          onClick={() => handleSelectQuestionCount(pillCount)}
+                          className={`py-2.5 px-2 rounded-xl border text-xs font-black flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                            isSelected
+                              ? 'bg-[#1E3A8A] border-[#1E3A8A] text-white shadow-2xs'
+                              : isLockedPill
+                              ? 'bg-slate-100 border-slate-200 text-slate-400 hover:border-amber-300'
+                              : 'bg-white border-slate-300 text-slate-800 hover:border-[#1E3A8A]'
+                          }`}
+                        >
+                          {isLockedPill && <Lock className="w-3 h-3 text-amber-500 shrink-0" />}
+                          <span>{pillCount} سؤال</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {plan === 'free' && (questionCountNotice || questionCount >= 15) && (
+                    <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs font-bold text-amber-950 flex flex-col gap-2">
+                      <div className="flex items-start gap-1.5 leading-relaxed">
+                        <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <span>
+                          {questionCountNotice ||
+                            'متاح حتى 15 سؤال في التجربة المجانية. اشترك في الباقة الشهرية أو باقة الترم لإنشاء امتحانات تصل إلى 60 سؤالاً.'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onUpgradeRequest()}
+                        className="self-start px-3.5 py-1.5 rounded-lg bg-[#1E3A8A] text-white text-xs font-extrabold hover:bg-blue-800 cursor-pointer"
+                      >
+                        ترقية الباقة لفتح حتى 60 سؤالاً
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="text-xs font-extrabold text-slate-700">اختر قالب توزيع الأسئلة:</div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {[
+                    { id: 'quick_quiz', title: 'تقييم الحصة السريع', desc: '100% اختيار من متعدد للتصحيح الفوري' },
+                    { id: 'monthly_exam', title: 'امتحان الشهر الشامل', desc: '50% اختياري + 20% صح وخطأ + 30% أسئلة مقالية' },
+                    { id: 'auto_grade', title: 'التصحيح الآلي الكامل', desc: '70% اختياري + 30% صح وخطأ (بدون مقالي)' },
+                    { id: 'top_students', title: 'مراجعة المتفوقين', desc: '60% مستويات عليا + 40% مسائل وتطبيقات' },
+                    { id: 'custom', title: 'تخصيص يدوي (Custom)', desc: 'تحكم كامل في نسب الأسئلة' }
+                  ].map((p) => (
+                    <button
+                      type="button"
+                      key={p.id}
+                      onClick={() => setPreset(p.id)}
+                      className={`p-3.5 rounded-xl border-2 text-right transition-all cursor-pointer ${
+                        preset === p.id ? 'border-[#1E3A8A] bg-blue-50/70' : 'border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-extrabold text-sm text-[#1E3A8A]">{p.title}</span>
+                        {preset === p.id && <CheckCircle2 className="w-4 h-4 text-[#10B981]" />}
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1">{p.desc}</p>
+                    </button>
+                  ))}
+                </div>
+
+                {preset === 'custom' && (
+                  <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3 text-xs">
+                    <div className="flex justify-between font-bold">
+                      <span>نسبة الاختياري (MCQ): {customConfig.mcqPct}%</span>
+                      <input
+                        type="range" min="0" max="100" step="10"
+                        value={customConfig.mcqPct}
+                        onChange={(e) => setCustomConfig({ ...customConfig, mcqPct: Number(e.target.value) })}
+                      />
+                    </div>
+                    <div className="flex justify-between font-bold">
+                      <span>نسبة الصح والخطأ: {customConfig.tfPct}%</span>
+                      <input
+                        type="range" min="0" max="100" step="10"
+                        value={customConfig.tfPct}
+                        onChange={(e) => setCustomConfig({ ...customConfig, tfPct: Number(e.target.value) })}
+                      />
+                    </div>
+                    <div className="flex justify-between font-bold">
+                      <span>نسبة المقالي: {customConfig.essayPct}%</span>
+                      <input
+                        type="range" min="0" max="100" step="10"
+                        value={customConfig.essayPct}
+                        onChange={(e) => setCustomConfig({ ...customConfig, essayPct: Number(e.target.value) })}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setStep(1)}
+                    className="px-5 py-3 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer"
+                  >
+                    السابق
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStep(3)}
+                    className="flex-1 py-3 rounded-xl bg-[#1E3A8A] text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <span>التالي: نماذج منع الغش</span>
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {step === 3 && (
+              <div className="space-y-4">
+                <div className="text-xs font-extrabold text-slate-700">عدد نماذج منع الغش المطلوب توليدها:</div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  {[
+                    { count: 1, label: 'نموذج واحد (أ)', freeOk: true },
+                    { count: 2, label: 'نموذجان (أ، ب)', freeOk: false },
+                    { count: 3, label: '٣ نماذج (أ، ب، ج)', freeOk: false }
+                  ].map((opt) => {
+                    const locked = plan === 'free' && !opt.freeOk;
+                    return (
+                      <button
+                        type="button"
+                        key={opt.count}
+                        onClick={() => {
+                          if (locked) {
+                            onUpgradeRequest('توليد نماذج متعددة لمنع الغش (ب، ج) متاح في الباقة الشهرية وباقة الترم.');
+                            return;
+                          }
+                          setVariantsCount(opt.count);
+                        }}
+                        className={`p-3.5 rounded-xl border-2 text-center transition-all cursor-pointer ${
+                          variantsCount === opt.count
+                            ? 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A]'
+                            : 'border-slate-200 text-slate-700'
+                        }`}
+                      >
+                        <div className="font-black text-xs sm:text-sm">{opt.label}</div>
+                        {locked && (
+                          <span className="inline-block mt-1 text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-100 text-amber-800">
+                            Pro فقط
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs text-slate-700 space-y-1.5">
+                  <div className="font-extrabold text-[#1E3A8A]">ملخص الامتحان الجاهز للتوليد:</div>
+                  <p>• <strong>اسم الامتحان:</strong> {examTitle}</p>
+                  <p>• <strong>المادة والصف:</strong> {autoSubject} — {gradeLevel}</p>
+                  <p>• <strong>عدد الأسئلة:</strong> {questionCount} سؤال ({variantsCount === 1 ? 'نموذج أ فقط' : `${variantsCount} نماذج`})</p>
+                </div>
+
+                <div className="flex items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setStep(2)}
+                    className="px-5 py-3.5 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer"
+                  >
+                    السابق
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleGenerate}
+                    disabled={isGenerating || Boolean(pdfErrorBanner)}
+                    className="flex-1 py-4 px-5 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-sm sm:text-base shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {isGenerating ? (
+                      <>
+                        <RefreshCw className="w-5 h-5 animate-spin" />
+                        <span>جاري توليد الأسئلة وتنسيق الورقة...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-5 h-5" />
+                        <span>توليد الامتحان والانتقال للطباعة</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// MODULE 4: DEDICATED EXAM PREVIEW & PRINT PAGE (EMPTY STATE IF NO EXAM YET)
+// ============================================================================
+function ExamPreviewPrintView({
+  plan,
+  exams,
+  currentExam,
+  setSelectedExamId,
+  teacherProfile,
+  onGoToGenerator,
+  onOpenBranding,
+  onOpenGrading,
+  onUpgradeRequest,
+  showToast
+}) {
+  const [previewModel, setPreviewModel] = useState('أ');
+  const [showAnswerKeyInPreview, setShowAnswerKeyInPreview] = useState(false);
+  const [isExportingDocx, setIsExportingDocx] = useState(false);
+
+  useEffect(() => {
+    if (currentExam && !currentExam.variants[previewModel]) {
+      setPreviewModel('أ');
+    }
+  }, [currentExam, previewModel]);
+
+  // Empty state when teacher hasn't created an exam yet
+  if (!currentExam) {
+    return (
+      <div className="w-full px-4 sm:px-8 py-16 flex items-center justify-center">
+        <div className="bg-white rounded-3xl max-w-lg w-full p-8 border border-slate-200 shadow-sm text-center space-y-5">
+          <div className="w-16 h-16 rounded-2xl bg-blue-50 text-[#1E3A8A] flex items-center justify-center mx-auto">
+            <Printer className="w-8 h-8" />
+          </div>
+          <h2 className="text-2xl font-black text-[#1E3A8A]">لا يوجد امتحان جاهز للطباعة حالياً</h2>
+          <p className="text-sm text-slate-600 leading-relaxed">
+            قم بإعداد امتحان أولاً من خلال <strong>مولّد الامتحانات الذكي</strong>، وسيظهر هنا فوراً بتنسيق الطباعة الكامل وخيارات تحميل Word و PDF.
+          </p>
+          <button
+            onClick={onGoToGenerator}
+            className="w-full py-3.5 px-6 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>الانتقال إلى مولّد الامتحانات لإعداد امتحان</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const activeVariant = currentExam.variants[previewModel] || currentExam.variants['أ'];
 
   const handleDownloadWord = async (includeAnswerKey = false) => {
     if (plan === 'free') {
@@ -1896,7 +2183,6 @@ function ExamGeneratorWizardView({
     }
 
     setIsExportingDocx(true);
-    const activeVariant = currentExam.variants[previewModel] || currentExam.variants['أ'];
 
     const dataUrlToUint8Array = (dataUrl) => {
       try {
@@ -1908,61 +2194,6 @@ function ExamGeneratorWizardView({
           bytes[i] = binary.charCodeAt(i);
         }
         return bytes;
-      } catch {
-        return null;
-      }
-    };
-
-    const buildQrPngBytes = (qrValue, size = 110) => {
-      try {
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return null;
-
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, size, size);
-
-        const dim = 21;
-        const grid = Array.from({ length: dim }, () => Array(dim).fill(false));
-        const drawFinder = (r0, c0) => {
-          for (let r = 0; r < 7; r++) {
-            for (let c = 0; c < 7; c++) {
-              const isBorder = r === 0 || r === 6 || c === 0 || c === 6;
-              const isCenter = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-              grid[r0 + r][c0 + c] = isBorder || isCenter;
-            }
-          }
-        };
-        drawFinder(0, 0);
-        drawFinder(0, dim - 7);
-        drawFinder(dim - 7, 0);
-
-        let hash = 2166136261;
-        const str = String(qrValue || 'MUEEN-405');
-        for (let i = 0; i < str.length; i++) {
-          hash ^= str.charCodeAt(i);
-          hash = Math.imul(hash, 16777619);
-        }
-        for (let r = 0; r < dim; r++) {
-          for (let c = 0; c < dim; c++) {
-            if ((r < 8 && c < 8) || (r < 8 && c >= dim - 8) || (r >= dim - 8 && c < 8)) continue;
-            grid[r][c] = (((hash >>> ((r * dim + c) % 24)) ^ (r * 7 + c * 13)) & 1) === 1;
-          }
-        }
-
-        const pad = 6;
-        const cell = (size - pad * 2) / dim;
-        ctx.fillStyle = '#0F172A';
-        for (let r = 0; r < dim; r++) {
-          for (let c = 0; c < dim; c++) {
-            if (grid[r][c]) {
-              ctx.fillRect(pad + c * cell, pad + r * cell, Math.ceil(cell), Math.ceil(cell));
-            }
-          }
-        }
-        return dataUrlToUint8Array(canvas.toDataURL('image/png'));
       } catch {
         return null;
       }
@@ -1985,7 +2216,6 @@ function ExamGeneratorWizardView({
             return new TextRun({
               text: segment,
               bold: styleOpts.bold || false,
-              italics: styleOpts.italics || false,
               size: styleOpts.size || 22,
               color: styleOpts.color || '0F172A',
               font: isLatinOrMathUnit ? 'Calibri' : 'Cairo',
@@ -1995,15 +2225,8 @@ function ExamGeneratorWizardView({
         };
 
         const noBorder = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
-        const borderlessCellBorders = {
-          top: noBorder,
-          bottom: noBorder,
-          left: noBorder,
-          right: noBorder,
-        };
-
+        const borderlessCellBorders = { top: noBorder, bottom: noBorder, left: noBorder, right: noBorder };
         const logoBytes = teacherProfile.logoDataUrl ? dataUrlToUint8Array(teacherProfile.logoDataUrl) : null;
-        const qrBytes = buildQrPngBytes(`https://mueen.edu/grade/${currentExam.id}?m=${activeVariant.modelLetter}`, 108);
 
         const headerTable = new Table({
           width: { size: 100, type: WidthType.PERCENTAGE },
@@ -2020,52 +2243,20 @@ function ExamGeneratorWizardView({
             new TableRow({
               children: [
                 new TableCell({
-                  width: { size: 18, type: WidthType.PERCENTAGE },
+                  width: { size: 75, type: WidthType.PERCENTAGE },
                   verticalAlign: VerticalAlign.CENTER,
                   borders: borderlessCellBorders,
                   children: [
+                    ...(teacherProfile.centerName ? [
+                      new Paragraph({
+                        alignment: AlignmentType.RIGHT,
+                        bidirectional: true,
+                        children: buildBidiTextRuns(teacherProfile.centerName, { bold: true, size: 20, color: '475569' }),
+                      })
+                    ] : []),
                     new Paragraph({
                       alignment: AlignmentType.RIGHT,
                       bidirectional: true,
-                      children: logoBytes
-                        ? [
-                            new ImageRun({
-                              data: logoBytes,
-                              transformation: { width: 64, height: 64 },
-                            }),
-                          ]
-                        : [
-                            new TextRun({
-                              text: teacherProfile.centerName || 'مُعِين',
-                              bold: true,
-                              size: 22,
-                              color: '1E3A8A',
-                              font: 'Cairo',
-                              rightToLeft: true,
-                            }),
-                          ],
-                    }),
-                  ],
-                }),
-                new TableCell({
-                  width: { size: 58, type: WidthType.PERCENTAGE },
-                  verticalAlign: VerticalAlign.CENTER,
-                  borders: borderlessCellBorders,
-                  children: [
-                    new Paragraph({
-                      alignment: AlignmentType.RIGHT,
-                      bidirectional: true,
-                      spacing: { after: 40 },
-                      children: buildBidiTextRuns(teacherProfile.centerName, {
-                        bold: true,
-                        size: 20,
-                        color: '475569',
-                      }),
-                    }),
-                    new Paragraph({
-                      alignment: AlignmentType.RIGHT,
-                      bidirectional: true,
-                      spacing: { after: 40 },
                       children: buildBidiTextRuns(`${teacherProfile.title} / ${teacherProfile.name}`, {
                         bold: true,
                         size: 28,
@@ -2075,58 +2266,38 @@ function ExamGeneratorWizardView({
                     new Paragraph({
                       alignment: AlignmentType.RIGHT,
                       bidirectional: true,
-                      children: [
-                        ...buildBidiTextRuns(`مادة: ${teacherProfile.subject}  |  هاتف: `, {
-                          bold: true,
-                          size: 20,
-                          color: '334155',
-                        }),
-                        new TextRun({
-                          text: teacherProfile.phone || '',
-                          bold: true,
-                          size: 20,
-                          color: '334155',
-                          font: 'Calibri',
-                          rightToLeft: false,
-                        }),
-                      ],
+                      children: buildBidiTextRuns(
+                        `مادة: ${teacherProfile.subject}${teacherProfile.phone ? `  |  هاتف: ${teacherProfile.phone}` : ''}`,
+                        { bold: true, size: 20, color: '334155' }
+                      ),
                     }),
                   ],
                 }),
                 new TableCell({
-                  width: { size: 24, type: WidthType.PERCENTAGE },
+                  width: { size: 25, type: WidthType.PERCENTAGE },
                   verticalAlign: VerticalAlign.CENTER,
                   borders: borderlessCellBorders,
                   children: [
                     new Paragraph({
                       alignment: AlignmentType.LEFT,
                       bidirectional: true,
-                      spacing: { after: 40 },
                       children: [
                         new TextRun({
-                          text: `نموذج (${activeVariant.modelLetter}) — كود #${currentExam.id}`,
+                          text: `نموذج (${activeVariant.modelLetter})`,
                           bold: true,
-                          size: 20,
+                          size: 22,
                           color: '1E3A8A',
                           font: 'Cairo',
                           rightToLeft: true,
                         }),
                       ],
                     }),
-                    ...(qrBytes
-                      ? [
-                          new Paragraph({
-                            alignment: AlignmentType.LEFT,
-                            bidirectional: true,
-                            children: [
-                              new ImageRun({
-                                data: qrBytes,
-                                transformation: { width: 62, height: 62 },
-                              }),
-                            ],
-                          }),
-                        ]
-                      : []),
+                    ...(logoBytes ? [
+                      new Paragraph({
+                        alignment: AlignmentType.LEFT,
+                        children: [new ImageRun({ data: logoBytes, transformation: { width: 56, height: 56 } })],
+                      })
+                    ] : [])
                   ],
                 }),
               ],
@@ -2146,56 +2317,10 @@ function ExamGeneratorWizardView({
               color: '0F172A',
             }),
           }),
-          new Table({
-            width: { size: 100, type: WidthType.PERCENTAGE },
-            visuallyRightToLeft: true,
-            rows: [
-              new TableRow({
-                children: [
-                  new TableCell({
-                    width: { size: 55, type: WidthType.PERCENTAGE },
-                    children: [
-                      new Paragraph({
-                        alignment: AlignmentType.RIGHT,
-                        bidirectional: true,
-                        children: [
-                          new TextRun({
-                            text: 'اسم الطالب: ....................................................',
-                            bold: true,
-                            size: 20,
-                            font: 'Cairo',
-                            rightToLeft: true,
-                          }),
-                        ],
-                      }),
-                    ],
-                  }),
-                  new TableCell({
-                    width: { size: 45, type: WidthType.PERCENTAGE },
-                    children: [
-                      new Paragraph({
-                        alignment: AlignmentType.RIGHT,
-                        bidirectional: true,
-                        children: [
-                          new TextRun({
-                            text: `كود الطالب / المجموعة: ............................`,
-                            bold: true,
-                            size: 20,
-                            font: 'Cairo',
-                            rightToLeft: true,
-                          }),
-                        ],
-                      }),
-                    ],
-                  }),
-                ],
-              }),
-            ],
-          }),
           new Paragraph({
             alignment: AlignmentType.RIGHT,
             bidirectional: true,
-            spacing: { before: 240, after: 120 },
+            spacing: { before: 180, after: 120 },
             children: [
               new TextRun({
                 text: 'القسم الأول: الأسئلة الموضوعية (اختر الإجابة الصحيحة / صح أم خطأ)',
@@ -2228,20 +2353,7 @@ function ExamGeneratorWizardView({
                 ...(includeAnswerKey
                   ? [
                       new TextRun({
-                        text: '   [الإجابة الصحيحة: ',
-                        bold: true,
-                        color: '10B981',
-                        size: 20,
-                        font: 'Cairo',
-                        rightToLeft: true,
-                      }),
-                      ...buildBidiTextRuns(q.options[q.correctIndex], {
-                        bold: true,
-                        color: '10B981',
-                        size: 20,
-                      }),
-                      new TextRun({
-                        text: ']',
+                        text: `   [الإجابة الصحيحة: ${q.options[q.correctIndex]}]`,
                         bold: true,
                         color: '10B981',
                         size: 20,
@@ -2268,12 +2380,7 @@ function ExamGeneratorWizardView({
                 rightToLeft: true,
               }),
               ...buildBidiTextRuns(opt, { size: 20, color: '1E293B' }),
-              new TextRun({
-                text: '      ',
-                size: 20,
-                font: 'Cairo',
-                rightToLeft: true,
-              })
+              new TextRun({ text: '      ', size: 20, font: 'Cairo', rightToLeft: true })
             );
           });
 
@@ -2292,7 +2399,7 @@ function ExamGeneratorWizardView({
             new Paragraph({
               alignment: AlignmentType.RIGHT,
               bidirectional: true,
-              spacing: { before: 260, after: 120 },
+              spacing: { before: 240, after: 120 },
               children: [
                 new TextRun({
                   text: 'القسم الثاني: الأسئلة المقالية',
@@ -2342,40 +2449,10 @@ function ExamGeneratorWizardView({
                   spacing: { after: 100 },
                   children: [
                     new TextRun({
-                      text: 'الإجابة النموذجية: ',
+                      text: `الإجابة النموذجية: ${eq.modelAnswer}`,
                       bold: true,
-                      color: '10B981',
+                      color: '065F46',
                       size: 20,
-                      font: 'Cairo',
-                      rightToLeft: true,
-                    }),
-                    ...buildBidiTextRuns(eq.modelAnswer, { color: '065F46', size: 20 }),
-                  ],
-                })
-              );
-            } else {
-              children.push(
-                new Paragraph({
-                  alignment: AlignmentType.RIGHT,
-                  bidirectional: true,
-                  spacing: { after: 60 },
-                  children: [
-                    new TextRun({
-                      text: '........................................................................................................................................',
-                      color: '94A3B8',
-                      font: 'Cairo',
-                      rightToLeft: true,
-                    }),
-                  ],
-                }),
-                new Paragraph({
-                  alignment: AlignmentType.RIGHT,
-                  bidirectional: true,
-                  spacing: { after: 100 },
-                  children: [
-                    new TextRun({
-                      text: '........................................................................................................................................',
-                      color: '94A3B8',
                       font: 'Cairo',
                       rightToLeft: true,
                     }),
@@ -2387,37 +2464,16 @@ function ExamGeneratorWizardView({
         }
 
         const doc = new Document({
-          sections: [
-            {
-              properties: {
-                page: {
-                  margin: { top: 720, right: 720, bottom: 720, left: 720 },
-                },
-              },
-              children,
-            },
-          ],
+          sections: [{ properties: { page: { margin: { top: 720, right: 720, bottom: 720, left: 720 } } }, children }],
         });
 
         const blob = await Packer.toBlob(doc);
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `${includeAnswerKey ? 'نموذج_اجابة_' : 'امتحان_'}${currentExam.id}_نموذج_${activeVariant.modelLetter}.docx`;
+        a.download = `${includeAnswerKey ? 'نموذج_اجابة_' : ''}${currentExam.title.replace(/\s+/g, '_')}_نموذج_${activeVariant.modelLetter}.docx`;
         a.click();
         showToast(`تم تحميل ملف Word (.docx) لنموذج (${activeVariant.modelLetter}) بنجاح!`);
-      } else {
-        const htmlContent = document.getElementById('printable-exam-sheet')?.innerHTML || '';
-        const docBlob = new Blob(
-          [`<html dir="rtl" lang="ar"><head><meta charset="utf-8"></head><body style="font-family:Cairo,Arial">${htmlContent}</body></html>`],
-          { type: 'application/msword' }
-        );
-        const url = URL.createObjectURL(docBlob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `امتحان_${currentExam.id}_نموذج_${activeVariant.modelLetter}.doc`;
-        a.click();
-        showToast('تم تحميل ملف Word للطباعة بنجاح!');
       }
     } catch (err) {
       showToast('حدث خطأ أثناء إنشاء ملف Word', 'error');
@@ -2426,438 +2482,26 @@ function ExamGeneratorWizardView({
     }
   };
 
-  const activeVariant = currentExam.variants[previewModel] || currentExam.variants['أ'];
-
   return (
     <div className="w-full px-4 sm:px-8 lg:px-14 py-8 space-y-6">
-      <div className="bg-white rounded-2xl p-4 border border-slate-200 flex flex-wrap items-center justify-between gap-4 shadow-2xs">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#1E3A8A] flex items-center justify-center font-black">
-            <GraduationCap className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="text-xs text-slate-500">الترويسة المفعّلة للطباعة:</div>
-            <div className="font-extrabold text-sm text-slate-900">
-              {teacherProfile.title} / {teacherProfile.name} — {teacherProfile.centerName}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center bg-slate-100 p-1 rounded-xl">
-            <button
-              onClick={() => setActiveTab('generator')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
-                activeSubView === 'generator' ? 'bg-white text-[#1E3A8A] shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              إعدادات التوليد
-            </button>
-            <button
-              onClick={() => setActiveTab('preview')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
-                activeSubView === 'preview' ? 'bg-[#10B981] text-slate-950 shadow-2xs' : 'text-slate-600'
-              }`}
-            >
-              معاينة وطباعة الامتحان (#{currentExam.id})
-            </button>
-          </div>
-
-          <button
-            onClick={onOpenBranding}
-            className="text-xs font-bold text-[#1E3A8A] bg-blue-50 hover:bg-blue-100 px-3.5 py-2 rounded-xl transition-colors cursor-pointer"
-          >
-            تعديل اللوجو أو بيانات المدرس
-          </button>
-        </div>
-      </div>
-
-      {activeSubView === 'preview' && (
-        <div className="bg-emerald-50 border-2 border-[#10B981] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <CheckCircle2 className="w-5 h-5 text-[#10B981] shrink-0" />
-            <div>
-              <div className="font-black text-sm text-slate-900">
-                شاشة معاينة وطباعة الامتحان الجاهز ({currentExam.title})
-              </div>
-              <div className="text-xs text-slate-600">
-                يمكنك التبديل بين النماذج المتاحة وتحميل ملف Word (.docx) أو الانتقال للتصحيح بالـ QR Code مباشرة.
-              </div>
-            </div>
-          </div>
-          <button
-            onClick={() => setActiveTab('generator')}
-            className="text-xs font-extrabold text-[#1E3A8A] bg-white border border-slate-300 px-3.5 py-2 rounded-xl hover:bg-slate-50 cursor-pointer"
-          >
-            تعديل إعدادات الامتحان أو إنشاء امتحان جديد
-          </button>
-        </div>
-      )}
-
-      <div className="grid lg:grid-cols-12 gap-8 items-start">
-        {/* LEFT COLUMN (5 cols): 3-Step Smart Exam Generator Wizard */}
-        <div className={`lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden ${
-          activeSubView === 'preview' ? 'hidden lg:block' : 'block'
-        }`}>
-          <div className="bg-[#1E3A8A] text-white p-5">
-            <h2 className="font-black text-lg flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-[#10B981]" />
-              <span>مولّد الامتحانات الذكي</span>
-            </h2>
-            <p className="text-xs text-blue-200 mt-1">أسئلة مستخرجة ١٠٠٪ من ملف الدرس المرفوع فقط</p>
-
-            <div className="grid grid-cols-3 gap-2 mt-4">
-              {[
-                { num: 1, title: '١. المصدر' },
-                { num: 2, title: '٢. القالب' },
-                { num: 3, title: '٣. النماذج' }
-              ].map((s) => (
-                <button
-                  key={s.num}
-                  onClick={() => setStep(s.num)}
-                  className={`py-2 px-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
-                    step === s.num
-                      ? 'bg-[#10B981] text-slate-950'
-                      : 'bg-white/10 text-blue-100 hover:bg-white/20'
-                  }`}
-                >
-                  {s.title}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="p-5 space-y-5">
-            {step === 1 && (
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">عنوان الامتحان</label>
-                  <input
-                    type="text"
-                    value={examTitle}
-                    onChange={(e) => setExamTitle(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold focus:border-[#1E3A8A] focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">الصف الدراسي</label>
-                  <input
-                    type="text"
-                    value={gradeLevel}
-                    onChange={(e) => setGradeLevel(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:border-[#1E3A8A] focus:outline-none"
-                  />
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 bg-slate-100 p-1 rounded-xl">
-                  {[
-                    { id: 'pdf', label: 'ملف PDF', icon: FileText },
-                    { id: 'image', label: 'صور الكتاب', icon: ImageIcon },
-                    { id: 'paste', label: 'لصق نص', icon: BookOpen }
-                  ].map((m) => {
-                    const Icon = m.icon;
-                    return (
-                      <button
-                        key={m.id}
-                        onClick={() => {
-                          setSourceMode(m.id);
-                          setPdfErrorBanner('');
-                        }}
-                        className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                          sourceMode === m.id ? 'bg-white text-[#1E3A8A] shadow-2xs' : 'text-slate-600'
-                        }`}
-                      >
-                        <Icon className="w-3.5 h-3.5" />
-                        <span>{m.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {sourceMode !== 'paste' ? (
-                  <div className="space-y-3">
-                    <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 hover:border-[#1E3A8A] rounded-2xl p-6 bg-slate-50 cursor-pointer text-center space-y-2">
-                      <Upload className="w-8 h-8 text-[#1E3A8A]" />
-                      <div className="text-xs font-extrabold text-slate-800">
-                        {isVerifyingPdf
-                          ? 'جاري فحص عدد صفحات ملف PDF...'
-                          : uploadedFile
-                          ? `تم اختيار الملف: ${uploadedFile.name}`
-                          : sourceMode === 'pdf'
-                          ? 'ارفع ملف الدرس PDF (الحد الأقصى ١٥ صفحة)'
-                          : 'ارفع صور صفحات الكتاب أو المذكرة'}
-                      </div>
-                      <p className="text-[11px] text-slate-500">
-                        {sourceMode === 'pdf'
-                          ? 'يتم التحقق تلقائياً من أن الملف لا يتجاوز 15 صفحة'
-                          : 'يدعم صور PNG و JPG بوضوح عالٍ'}
-                      </p>
-                      <input
-                        type="file"
-                        accept={sourceMode === 'pdf' ? '.pdf,application/pdf' : 'image/*'}
-                        onChange={handleSourceFileUpload}
-                        className="hidden"
-                      />
-                    </label>
-
-                    {verifiedPdfPages !== null && !pdfErrorBanner && (
-                      <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl px-3.5 py-2.5 text-xs font-extrabold">
-                        <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
-                        <span>تم التحقق: {verifiedPdfPages} {verifiedPdfPages === 1 ? 'صفحة' : verifiedPdfPages <= 10 ? 'صفحات' : 'صفحة'} (مطابق للحد المسموح)</span>
-                      </div>
-                    )}
-
-                    {pdfErrorBanner && (
-                      <div className="flex items-start gap-2 bg-rose-50 border-2 border-rose-500 text-rose-900 rounded-xl p-3 text-xs font-extrabold leading-relaxed">
-                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                        <span>{pdfErrorBanner}</span>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">الصق نص الدرس أو الملخص هنا:</label>
-                    <textarea
-                      rows={5}
-                      value={sourceText}
-                      onChange={(e) => setSourceText(e.target.value)}
-                      className="w-full p-3 rounded-xl border border-slate-300 text-xs leading-relaxed focus:border-[#1E3A8A] focus:outline-none"
-                    />
-                  </div>
-                )}
-
-                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex items-start gap-2 text-xs text-emerald-900">
-                  <ShieldCheck className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                  <span>
-                    <strong>ضمان الالتزام بالمصدر:</strong> لن يتم توليد أي سؤال من خارج المحتوى المرفوع، مع إرفاق رقم الصفحة والفقرة بجانب كل سؤال.
-                  </span>
-                </div>
-
-                <button
-                  onClick={() => setStep(2)}
-                  disabled={Boolean(pdfErrorBanner) || isVerifyingPdf}
-                  className="w-full py-3 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <span>التالي: اختيار القالب وعدد الأسئلة</span>
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-
-            {step === 2 && (
-              <div className="space-y-3">
-                <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-extrabold text-[#1E3A8A]">عدد أسئلة الامتحان (من 5 إلى 60):</label>
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="number"
-                        min={5}
-                        max={plan === 'free' ? 15 : 60}
-                        value={questionCount}
-                        onChange={(e) => handleSelectQuestionCount(e.target.value)}
-                        className="w-18 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-center font-mono font-black text-xs text-[#1E3A8A] focus:border-[#1E3A8A] focus:outline-none"
-                      />
-                      <span className="text-[11px] font-bold text-slate-500">سؤال</span>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-4 gap-2">
-                    {[10, 20, 30, 50].map((pillCount) => {
-                      const isLockedPill = plan === 'free' && pillCount > 15;
-                      const isSelected = questionCount === pillCount;
-                      return (
-                        <button
-                          type="button"
-                          key={pillCount}
-                          onClick={() => handleSelectQuestionCount(pillCount)}
-                          className={`py-2 px-2 rounded-xl border text-xs font-black flex items-center justify-center gap-1 transition-all cursor-pointer ${
-                            isSelected
-                              ? 'bg-[#1E3A8A] border-[#1E3A8A] text-white shadow-2xs'
-                              : isLockedPill
-                              ? 'bg-slate-100 border-slate-200 text-slate-400 hover:border-amber-300'
-                              : 'bg-white border-slate-300 text-slate-800 hover:border-[#1E3A8A]'
-                          }`}
-                        >
-                          {isLockedPill && <Lock className="w-3 h-3 text-amber-500 shrink-0" />}
-                          <span>{pillCount} سؤال</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {plan === 'free' && (questionCountNotice || questionCount >= 15) && (
-                    <div className="bg-amber-50 border border-amber-300 rounded-xl p-2.5 text-[11px] font-bold text-amber-950 flex flex-col gap-2">
-                      <div className="flex items-start gap-1.5 leading-relaxed">
-                        <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                        <span>
-                          {questionCountNotice ||
-                            'متاح حتى 15 سؤال في التجربة المجانية. اشترك في الباقة الشهرية أو باقة الترم لإنشاء امتحانات تصل إلى 60 سؤالاً.'}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={onUpgradeRequest}
-                        className="self-start px-3 py-1 rounded-lg bg-[#1E3A8A] text-white text-[11px] font-extrabold hover:bg-blue-800 cursor-pointer"
-                      >
-                        ترقية الباقة لفتح حتى 60 سؤالاً
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                <div className="text-xs font-bold text-slate-700 pt-1">اختر قالب توزيع الأسئلة بضغطة واحدة:</div>
-
-                {[
-                  { id: 'quick_quiz', title: 'تقييم الحصة السريع', desc: '100% اختيار من متعدد للتصحيح الفوري' },
-                  { id: 'monthly_exam', title: 'امتحان الشهر الشامل', desc: '50% اختياري + 20% صح وخطأ + 30% أسئلة مقالية' },
-                  { id: 'auto_grade', title: 'التصحيح الآلي الكامل', desc: '70% اختياري + 30% صح وخطأ (بدون مقالي)' },
-                  { id: 'top_students', title: 'مراجعة المتفوقين', desc: '60% مستويات عليا وتفكير نقدي + 40% مسائل تطبيقية' },
-                  { id: 'custom', title: 'تخصيص يدوي (Custom)', desc: 'تحكم كامل في نسب الأسئلة ومستويات بلوم' }
-                ].map((p) => (
-                  <button
-                    key={p.id}
-                    onClick={() => setPreset(p.id)}
-                    className={`w-full p-3.5 rounded-xl border-2 text-right transition-all cursor-pointer ${
-                      preset === p.id ? 'border-[#1E3A8A] bg-blue-50/70' : 'border-slate-200 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-extrabold text-sm text-[#1E3A8A]">{p.title}</span>
-                      {preset === p.id && <CheckCircle2 className="w-4 h-4 text-[#10B981]" />}
-                    </div>
-                    <p className="text-xs text-slate-600 mt-1">{p.desc}</p>
-                  </button>
+      <div className="max-w-5xl mx-auto space-y-5">
+        {/* Print & Export Action Toolbar */}
+        <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {exams.length > 1 && (
+              <select
+                value={currentExam.id}
+                onChange={(e) => setSelectedExamId(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-extrabold"
+              >
+                {exams.map(ex => (
+                  <option key={ex.id} value={ex.id}>{ex.title}</option>
                 ))}
-
-                {preset === 'custom' && (
-                  <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2.5 text-xs">
-                    <div className="flex justify-between font-bold">
-                      <span>نسبة الاختياري (MCQ): {customConfig.mcqPct}%</span>
-                      <input
-                        type="range" min="0" max="100" step="10"
-                        value={customConfig.mcqPct}
-                        onChange={(e) => setCustomConfig({ ...customConfig, mcqPct: Number(e.target.value) })}
-                      />
-                    </div>
-                    <div className="flex justify-between font-bold">
-                      <span>نسبة الصح والخطأ: {customConfig.tfPct}%</span>
-                      <input
-                        type="range" min="0" max="100" step="10"
-                        value={customConfig.tfPct}
-                        onChange={(e) => setCustomConfig({ ...customConfig, tfPct: Number(e.target.value) })}
-                      />
-                    </div>
-                    <div className="flex justify-between font-bold">
-                      <span>نسبة المقالي: {customConfig.essayPct}%</span>
-                      <input
-                        type="range" min="0" max="100" step="10"
-                        value={customConfig.essayPct}
-                        onChange={(e) => setCustomConfig({ ...customConfig, essayPct: Number(e.target.value) })}
-                      />
-                    </div>
-                  </div>
-                )}
-
-                <div className="flex items-center gap-2 pt-2">
-                  <button
-                    onClick={() => setStep(1)}
-                    className="px-4 py-3 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer"
-                  >
-                    السابق
-                  </button>
-                  <button
-                    onClick={() => setStep(3)}
-                    className="flex-1 py-3 rounded-xl bg-[#1E3A8A] text-white font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <span>التالي: نماذج منع الغش</span>
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
+              </select>
             )}
 
-            {step === 3 && (
-              <div className="space-y-4">
-                <div className="text-xs font-bold text-slate-700">عدد نماذج منع الغش المطلوب توليدها:</div>
-
-                <div className="grid grid-cols-3 gap-2.5">
-                  {[
-                    { count: 1, label: 'نموذج واحد (أ)', freeOk: true },
-                    { count: 2, label: 'نموذجان (أ، ب)', freeOk: false },
-                    { count: 3, label: '٣ نماذج (أ، ب، ج)', freeOk: false }
-                  ].map((opt) => {
-                    const locked = plan === 'free' && !opt.freeOk;
-                    return (
-                      <button
-                        key={opt.count}
-                        onClick={() => {
-                          if (locked) {
-                            onUpgradeRequest();
-                            return;
-                          }
-                          setVariantsCount(opt.count);
-                        }}
-                        className={`p-3 rounded-xl border-2 text-center transition-all cursor-pointer ${
-                          variantsCount === opt.count
-                            ? 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A]'
-                            : 'border-slate-200 text-slate-700'
-                        }`}
-                      >
-                        <div className="font-black text-xs">{opt.label}</div>
-                        {locked && (
-                          <span className="inline-block mt-1 text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800">
-                            Pro فقط
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs text-slate-700 space-y-1.5">
-                  <div className="font-extrabold text-[#1E3A8A]">كيف تمنع نماذج (أ، ب، ج) الغش داخل اللجنة؟</div>
-                  <p>• إعادة ترتيب الأسئلة عشوائياً في كل نموذج.</p>
-                  <p>• تبديل ترتيب الاختيارات (أ، ب، ج، د) داخل كل سؤال.</p>
-                  <p>• ربط كود QR لكل نموذج بمفتاح إجابته الخاص على السيرفر.</p>
-                </div>
-
-                <div className="flex items-center gap-2 pt-2">
-                  <button
-                    onClick={() => setStep(2)}
-                    className="px-4 py-3.5 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer"
-                  >
-                    السابق
-                  </button>
-                  <button
-                    onClick={handleGenerate}
-                    disabled={isGenerating || Boolean(pdfErrorBanner)}
-                    className="flex-1 py-3.5 px-4 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {isGenerating ? (
-                      <>
-                        <RefreshCw className="w-4 h-4 animate-spin" />
-                        <span>جاري صياغة الأسئلة وتنسيق النماذج...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="w-4 h-4" />
-                        <span>توليد الامتحان والنماذج الآن</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* RIGHT COLUMN (7 cols): Print-Ready Exam Paper Preview & .DOCX Export */}
-        <div className="lg:col-span-7 space-y-4">
-          <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-1.5">
-              <span className="text-xs font-bold text-slate-500 ml-1">معاينة:</span>
+              <span className="text-xs font-bold text-slate-500 ml-1">النموذج:</span>
               {Object.keys(currentExam.variants).map((letter) => (
                 <button
                   key={letter}
@@ -2872,175 +2516,183 @@ function ExamGeneratorWizardView({
                 </button>
               ))}
             </div>
+          </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={() => setShowAnswerKeyInPreview(!showAnswerKeyInPreview)}
-                className={`px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                  showAnswerKeyInPreview
-                    ? 'bg-emerald-50 border-[#10B981] text-emerald-900'
-                    : 'bg-white border-slate-300 text-slate-700'
-                }`}
-              >
-                {showAnswerKeyInPreview ? 'إخفاء نموذج الإجابة' : 'إظهار نموذج الإجابة'}
-              </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => setShowAnswerKeyInPreview(!showAnswerKeyInPreview)}
+              className={`px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                showAnswerKeyInPreview
+                  ? 'bg-emerald-50 border-[#10B981] text-emerald-900'
+                  : 'bg-white border-slate-300 text-slate-700'
+              }`}
+            >
+              {showAnswerKeyInPreview ? 'إخفاء نموذج الإجابة' : 'إظهار نموذج الإجابة'}
+            </button>
 
-              <button
-                onClick={() => handleDownloadWord(false)}
-                disabled={isExportingDocx}
-                className={`px-4 py-2 rounded-xl font-black text-xs shadow-2xs flex items-center gap-1.5 cursor-pointer transition-all ${
-                  plan === 'free'
-                    ? 'bg-slate-100 hover:bg-amber-50 text-slate-600 border border-slate-300'
-                    : 'bg-[#10B981] hover:bg-emerald-500 text-slate-950'
-                }`}
-              >
-                {plan === 'free' ? <Lock className="w-3.5 h-3.5 text-amber-600" /> : <Download className="w-4 h-4" />}
-                <span>تحميل بصيغة Word (.docx)</span>
-              </button>
+            <button
+              onClick={() => handleDownloadWord(false)}
+              disabled={isExportingDocx}
+              className={`px-4 py-2 rounded-xl font-black text-xs shadow-2xs flex items-center gap-1.5 cursor-pointer transition-all ${
+                plan === 'free'
+                  ? 'bg-slate-100 hover:bg-amber-50 text-slate-600 border border-slate-300'
+                  : 'bg-[#10B981] hover:bg-emerald-500 text-slate-950'
+              }`}
+            >
+              {plan === 'free' ? <Lock className="w-3.5 h-3.5 text-amber-600" /> : <Download className="w-4 h-4" />}
+              <span>تحميل Word (.docx)</span>
+            </button>
 
-              <button
-                onClick={() => {
-                  showToast('جاري تجهيز نسخة PDF عالية الدقة للطباعة أو الحفظ...');
-                  setTimeout(() => window.print(), 150);
-                }}
-                className="px-4 py-2 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-black text-xs shadow-2xs flex items-center gap-1.5 cursor-pointer"
-              >
-                <Printer className="w-4 h-4 text-[#10B981]" />
-                <span>تحميل / طباعة بصيغة PDF</span>
-              </button>
+            <button
+              onClick={() => {
+                showToast('جاري فتح نافذة الطابعة وحفظ PDF...');
+                setTimeout(() => window.print(), 150);
+              }}
+              className="px-4 py-2 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-black text-xs shadow-2xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <Printer className="w-4 h-4 text-[#10B981]" />
+              <span>طباعة / حفظ PDF</span>
+            </button>
 
-              <button
-                onClick={() => handleDownloadWord(true)}
-                className={`px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer border transition-all ${
-                  plan === 'free'
-                    ? 'bg-slate-100 hover:bg-amber-50 text-slate-600 border-slate-300'
-                    : 'bg-blue-50 hover:bg-blue-100 text-[#1E3A8A] border-blue-200'
-                }`}
-              >
-                {plan === 'free' ? <Lock className="w-3.5 h-3.5 text-amber-600" /> : <FileText className="w-3.5 h-3.5 text-[#1E3A8A]" />}
-                <span>نموذج الإجابة Word</span>
-              </button>
+            <button
+              onClick={() => handleDownloadWord(true)}
+              className={`px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer border transition-all ${
+                plan === 'free'
+                  ? 'bg-slate-100 hover:bg-amber-50 text-slate-600 border-slate-300'
+                  : 'bg-blue-50 hover:bg-blue-100 text-[#1E3A8A] border-blue-200'
+              }`}
+            >
+              {plan === 'free' ? <Lock className="w-3.5 h-3.5 text-amber-600" /> : <FileText className="w-3.5 h-3.5 text-[#1E3A8A]" />}
+              <span>نموذج الإجابة Word</span>
+            </button>
 
-              <button
-                onClick={onOpenGrading}
-                className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
-              >
-                <QrCode className="w-3.5 h-3.5 text-[#10B981]" />
-                <span>صفحة التصحيح</span>
-              </button>
+            <button
+              onClick={onOpenBranding}
+              className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer"
+            >
+              تعديل بيانات المدرس
+            </button>
+
+            <button
+              onClick={onOpenGrading}
+              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <QrCode className="w-3.5 h-3.5 text-[#10B981]" />
+              <span>التصحيح الذكي</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Printable Exam Sheet */}
+        <div
+          id="printable-exam-sheet"
+          className="bg-white rounded-2xl p-6 sm:p-10 border border-slate-300 shadow-md space-y-6"
+        >
+          <ExamHeaderRender
+            profile={teacherProfile}
+            exam={currentExam}
+            modelLetter={activeVariant.modelLetter}
+          />
+
+          <div className="space-y-4">
+            <div className="flex items-center justify-between bg-slate-100 px-4 py-2 rounded-xl border-r-4 border-[#1E3A8A]">
+              <h3 className="font-black text-sm text-[#1E3A8A]">
+                القسم الأول: الأسئلة الموضوعية (اختر الإجابة الصحيحة / صح أم خطأ)
+              </h3>
+              <span className="text-xs font-extrabold text-slate-600">
+                ({activeVariant.totalObjectivePoints} درجات)
+              </span>
+            </div>
+
+            <div className="space-y-4">
+              {activeVariant.objectiveQuestions.map((q) => {
+                const optLabels = ['أ', 'ب', 'ج', 'د'];
+                return (
+                  <div key={q.id} className="exam-question-card p-3.5 rounded-xl border border-slate-200/80 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="font-bold text-sm text-slate-900 leading-relaxed">
+                        <span className="inline-block ml-1.5 font-black text-[#1E3A8A]">{q.displayNumber}.</span>
+                        {q.text}
+                      </div>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-[#1E3A8A] shrink-0">
+                        {q.reference}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pr-4">
+                      {q.options.map((opt, idx) => {
+                        const isCorrect = idx === q.correctIndex;
+                        return (
+                          <div
+                            key={idx}
+                            className={`text-xs font-semibold px-3 py-2 rounded-lg border flex items-center justify-between ${
+                              showAnswerKeyInPreview && isCorrect
+                                ? 'bg-emerald-50 border-[#10B981] text-emerald-950 font-extrabold'
+                                : 'bg-slate-50/70 border-slate-200 text-slate-800'
+                            }`}
+                          >
+                            <span>
+                              <strong className="ml-1.5 text-[#1E3A8A]">({optLabels[idx] || idx + 1})</strong>
+                              {opt}
+                            </span>
+                            {showAnswerKeyInPreview && isCorrect && (
+                              <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
-          <div
-            id="printable-exam-sheet"
-            className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-300 shadow-md space-y-6"
-          >
-            <ExamHeaderRender
-              profile={teacherProfile}
-              exam={currentExam}
-              modelLetter={activeVariant.modelLetter}
-            />
-
-            <div className="space-y-4">
-              <div className="flex items-center justify-between bg-slate-100 px-4 py-2 rounded-xl border-r-4 border-[#1E3A8A]">
+          {activeVariant.essayQuestions.length > 0 && (
+            <div className="space-y-4 pt-2">
+              <div className="flex items-center justify-between bg-slate-100 px-4 py-2 rounded-xl border-r-4 border-[#10B981]">
                 <h3 className="font-black text-sm text-[#1E3A8A]">
-                  القسم الأول: الأسئلة الموضوعية (اختر الإجابة الصحيحة / صح أم خطأ)
+                  القسم الثاني: الأسئلة المقالية
                 </h3>
                 <span className="text-xs font-extrabold text-slate-600">
-                  ({activeVariant.totalObjectivePoints} درجات)
+                  ({activeVariant.totalEssayPoints} درجات)
                 </span>
               </div>
 
               <div className="space-y-4">
-                {activeVariant.objectiveQuestions.map((q) => {
-                  const optLabels = ['أ', 'ب', 'ج', 'د'];
-                  return (
-                    <div key={q.id} className="exam-question-card p-3.5 rounded-xl border border-slate-200/80 space-y-2.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="font-bold text-sm text-slate-900 leading-relaxed">
-                          <span className="inline-block ml-1.5 font-black text-[#1E3A8A]">{q.displayNumber}.</span>
-                          {q.text}
-                        </div>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-[#1E3A8A] shrink-0">
-                          {q.reference}
-                        </span>
+                {activeVariant.essayQuestions.map((eq) => (
+                  <div key={eq.id} className="exam-question-card p-4 rounded-xl border border-slate-200 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="font-bold text-sm text-slate-900 leading-relaxed">
+                        <span className="inline-block ml-1.5 font-black text-[#1E3A8A]">{eq.displayNumber}.</span>
+                        {eq.text}
                       </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pr-4">
-                        {q.options.map((opt, idx) => {
-                          const isCorrect = idx === q.correctIndex;
-                          return (
-                            <div
-                              key={idx}
-                              className={`text-xs font-semibold px-3 py-2 rounded-lg border flex items-center justify-between ${
-                                showAnswerKeyInPreview && isCorrect
-                                  ? 'bg-emerald-50 border-[#10B981] text-emerald-950 font-extrabold'
-                                  : 'bg-slate-50/70 border-slate-200 text-slate-800'
-                              }`}
-                            >
-                              <span>
-                                <strong className="ml-1.5 text-[#1E3A8A]">({optLabels[idx] || idx + 1})</strong>
-                                {opt}
-                              </span>
-                              {showAnswerKeyInPreview && isCorrect && (
-                                <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
-                              )}
-                            </div>
-                          );
-                        })}
+                      <div className="px-3 py-1 rounded-lg border-2 border-[#1E3A8A] font-mono font-black text-xs text-[#1E3A8A] shrink-0 bg-blue-50/40">
+                        [ &nbsp;&nbsp; / {eq.points} ]
                       </div>
                     </div>
-                  );
-                })}
+
+                    {showAnswerKeyInPreview ? (
+                      <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3 text-xs text-emerald-950 whitespace-pre-line">
+                        <strong>الإجابة النموذجية: </strong>{eq.modelAnswer}
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5 pt-1">
+                        <div className="border-b border-dotted border-slate-400 h-4" />
+                        <div className="border-b border-dotted border-slate-400 h-4" />
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
             </div>
+          )}
 
-            {activeVariant.essayQuestions.length > 0 && (
-              <div className="space-y-4 pt-2">
-                <div className="flex items-center justify-between bg-slate-100 px-4 py-2 rounded-xl border-r-4 border-[#10B981]">
-                  <h3 className="font-black text-sm text-[#1E3A8A]">
-                    القسم الثاني: الأسئلة المقالية
-                  </h3>
-                  <span className="text-xs font-extrabold text-slate-600">
-                    ({activeVariant.totalEssayPoints} درجات)
-                  </span>
-                </div>
-
-                <div className="space-y-4">
-                  {activeVariant.essayQuestions.map((eq) => (
-                    <div key={eq.id} className="exam-question-card p-4 rounded-xl border border-slate-200 space-y-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="font-bold text-sm text-slate-900 leading-relaxed">
-                          <span className="inline-block ml-1.5 font-black text-[#1E3A8A]">{eq.displayNumber}.</span>
-                          {eq.text}
-                        </div>
-                        <div className="px-3 py-1 rounded-lg border-2 border-[#1E3A8A] font-mono font-black text-xs text-[#1E3A8A] shrink-0 bg-blue-50/40">
-                          [ &nbsp;&nbsp; / {eq.points} ]
-                        </div>
-                      </div>
-
-                      {showAnswerKeyInPreview ? (
-                        <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3 text-xs text-emerald-950 whitespace-pre-line">
-                          <strong>الإجابة النموذجية: </strong>{eq.modelAnswer}
-                        </div>
-                      ) : (
-                        <div className="space-y-2.5 pt-1">
-                          <div className="border-b border-dotted border-slate-400 h-4" />
-                          <div className="border-b border-dotted border-slate-400 h-4" />
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {plan === 'free' && (
-              <div className="text-center text-[11px] text-slate-400 font-bold pt-4 border-t border-slate-200">
-                تم الإعداد بواسطة منصة مُعِين - Mu'een AI
-              </div>
-            )}
-          </div>
+          {plan === 'free' && (
+            <div className="text-center text-[11px] text-slate-400 font-bold pt-4 border-t border-slate-200">
+              تم الإعداد بواسطة منصة مُعِين - Mu'een AI
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -3048,26 +2700,37 @@ function ExamGeneratorWizardView({
 }
 
 // ============================================================================
-// MODULE 5A: HYBRID GRADING SYSTEM
+// MODULE 5A: TEACHER-ONLY SMART GRADING SYSTEM (CLEAN HEADER + PARENT PHONE + ESSAY SCORE)
 // ============================================================================
-function HybridGradingView({
-  exam, exams, setSelectedExamId, onToggleLock, onSubmitGrade,
-  gradedCount, plan, onViewResults, showToast
+function SmartGradingView({
+  exam, exams, setSelectedExamId, onSubmitGrade,
+  gradedCount, plan, onGoToGenerator, onViewResults, showToast
 }) {
-  const [gradingMode, setGradingMode] = useState('assistant');
   const [selectedModel, setSelectedModel] = useState('أ');
   const [studentName, setStudentName] = useState('');
-  const [studentCode, setStudentCode] = useState('');
+  const [parentPhone, setParentPhone] = useState('');
+  const [essayScoreInput, setEssayScoreInput] = useState('0');
   const [answersMap, setAnswersMap] = useState({});
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [studentSubmittedReceipt, setStudentSubmittedReceipt] = useState(null);
-  const [pinInput, setPinInput] = useState('1234');
 
-  const variant = exam.variants[selectedModel] || exam.variants['أ'];
-  const deviceLockKey = `mueen_submitted_${exam.id}`;
+  // Available models strictly match what was generated for this exam & plan
+  const availableModels = useMemo(() => {
+    if (!exam) return [];
+    const keys = Object.keys(exam.variants);
+    return plan === 'free' ? keys.filter(k => k === 'أ') : keys;
+  }, [exam, plan]);
 
   useEffect(() => {
-    if (gradingMode !== 'assistant') return;
+    if (availableModels.length > 0 && !availableModels.includes(selectedModel)) {
+      setSelectedModel(availableModels[0]);
+    }
+  }, [availableModels, selectedModel]);
+
+  const variant = exam ? (exam.variants[selectedModel] || exam.variants['أ']) : null;
+
+  // Keyboard shortcut (1-4) for rapid teacher/assistant grading
+  useEffect(() => {
+    if (!variant) return;
     const handleKeyDown = (e) => {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
       const keyNum = parseInt(e.key, 10);
@@ -3080,7 +2743,32 @@ function HybridGradingView({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [gradingMode, variant, answersMap]);
+  }, [variant, answersMap]);
+
+  if (!exam || !variant) {
+    return (
+      <div className="w-full px-4 sm:px-8 py-16 flex items-center justify-center">
+        <div className="bg-white rounded-3xl max-w-lg w-full p-8 border border-slate-200 shadow-sm text-center space-y-5">
+          <div className="w-16 h-16 rounded-2xl bg-blue-50 text-[#1E3A8A] flex items-center justify-center mx-auto">
+            <QrCode className="w-8 h-8" />
+          </div>
+          <h2 className="text-2xl font-black text-[#1E3A8A]">لا يوجد امتحان للتصحيح بعد</h2>
+          <p className="text-sm text-slate-600 leading-relaxed">
+            قم بإعداد امتحان من <strong>مولّد الامتحانات الذكي</strong> أولاً لتتمكن من رصد درجات الطلاب وتصدير كشف الدرجات.
+          </p>
+          <button
+            onClick={onGoToGenerator}
+            className="w-full py-3.5 px-6 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>إعداد امتحان جديد الآن</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const maxEssay = variant.totalEssayPoints || 0;
 
   const handleGradeSubmit = async (e) => {
     e.preventDefault();
@@ -3089,16 +2777,7 @@ function HybridGradingView({
       return;
     }
 
-    if (gradingMode === 'student') {
-      if (exam.isLocked) {
-        showToast('عذراً، قام المعلم بإغلاق استقبال الإجابات لهذا الامتحان.', 'error');
-        return;
-      }
-      if (localStorage.getItem(deviceLockKey)) {
-        showToast('تم تسجيل إجابتك مسبقاً من هذا الجهاز. لا يمكن الإرسال مرتين.', 'error');
-        return;
-      }
-    }
+    const parsedEssay = Math.max(0, Math.min(maxEssay, Number(essayScoreInput) || 0));
 
     setIsSubmitting(true);
     try {
@@ -3106,23 +2785,27 @@ function HybridGradingView({
         exam,
         modelLetter: selectedModel,
         answersMap,
-        studentName,
-        studentCode,
-        mode: gradingMode === 'assistant' ? 'مساعد السنتر' : 'QR الطالب'
+        studentName: studentName.trim(),
+        studentCode: '',
+        mode: 'تصحيح المعلم'
       });
 
-      const saved = onSubmitGrade(gradedRecord);
+      const enrichedRecord = {
+        ...gradedRecord,
+        parentPhone: parentPhone.trim(),
+        essayScore: parsedEssay
+      };
+
+      const saved = onSubmitGrade(enrichedRecord);
       if (!saved) return;
 
-      if (gradingMode === 'student') {
-        localStorage.setItem(deviceLockKey, '1');
-        setStudentSubmittedReceipt(gradedRecord);
-      } else {
-        showToast(`تم تصحيح ورقة (${gradedRecord.studentName}): ${gradedRecord.objectiveScore}/${gradedRecord.maxObjectiveScore} في الموضوعي!`);
-      }
+      const totalScore = enrichedRecord.objectiveScore + enrichedRecord.essayScore;
+      const totalMax = enrichedRecord.maxObjectiveScore + enrichedRecord.maxEssayScore;
+      showToast(`تم رصد درجة (${enrichedRecord.studentName}): ${totalScore} من ${totalMax} بنجاح!`);
 
       setStudentName('');
-      setStudentCode('');
+      setParentPhone('');
+      setEssayScoreInput('0');
       setAnswersMap({});
     } finally {
       setIsSubmitting(false);
@@ -3131,154 +2814,91 @@ function HybridGradingView({
 
   return (
     <div className="w-full px-4 sm:px-8 lg:px-14 py-8 space-y-6">
-      <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-mono font-black px-2.5 py-1 rounded-lg bg-blue-50 text-[#1E3A8A]">
-              /grade/{exam.id}
-            </span>
-            <h1 className="text-xl font-black text-slate-900">بوابة التصحيح الذكي للامتحان</h1>
+      <div className="max-w-5xl mx-auto space-y-6">
+        {/* Clean Header: "التصحيح الذكي" + Generated Exam Name + "كشف الدرجات" */}
+        <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-[#1E3A8A] text-white flex items-center justify-center">
+                <CheckCircle2 className="w-5 h-5 text-[#10B981]" />
+              </div>
+              <h1 className="text-xl sm:text-2xl font-black text-[#1E3A8A]">التصحيح الذكي</h1>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="text-xs font-bold text-slate-500">الامتحان الحالي:</span>
+              {exams.length > 1 ? (
+                <select
+                  value={exam.id}
+                  onChange={(e) => setSelectedExamId(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-extrabold text-slate-900"
+                >
+                  {exams.map(ex => (
+                    <option key={ex.id} value={ex.id}>{ex.title}</option>
+                  ))}
+                </select>
+              ) : (
+                <span className="text-sm font-extrabold text-slate-900 bg-slate-100 px-3 py-1 rounded-lg">
+                  {exam.title}
+                </span>
+              )}
+            </div>
           </div>
-          <p className="text-xs text-slate-500 mt-1">
-            مفتاح الإجابات محمي بالكامل على السيرفر ولا يُرسل أبداً لمتصفح الطالب.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={exam.id}
-            onChange={(e) => setSelectedExamId(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold bg-white"
-          >
-            {exams.map(ex => (
-              <option key={ex.id} value={ex.id}>امتحان #{ex.id} — {ex.title}</option>
-            ))}
-          </select>
 
           <button
             onClick={onViewResults}
-            className="px-4 py-2 rounded-xl bg-[#1E3A8A] text-white font-extrabold text-xs flex items-center gap-1.5 cursor-pointer"
+            className="px-5 py-3 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-black text-xs sm:text-sm flex items-center gap-2 shadow-sm cursor-pointer"
           >
             <FileSpreadsheet className="w-4 h-4 text-[#10B981]" />
             <span>كشف الدرجات ({gradedCount})</span>
           </button>
         </div>
-      </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-        <div className="md:col-span-7 bg-white p-2 rounded-2xl border border-slate-200 grid grid-cols-2 gap-2">
-          <button
-            onClick={() => {
-              setGradingMode('assistant');
-              setStudentSubmittedReceipt(null);
-            }}
-            className={`py-3 px-4 rounded-xl text-xs font-black flex items-center justify-center gap-2 transition-all cursor-pointer ${
-              gradingMode === 'assistant'
-                ? 'bg-[#1E3A8A] text-white shadow-sm'
-                : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <Zap className="w-4 h-4 text-[#10B981]" />
-            <span>وضع المساعد السريع (١٠ ثوانٍ للورقة)</span>
-          </button>
-          <button
-            onClick={() => setGradingMode('student')}
-            className={`py-3 px-4 rounded-xl text-xs font-black flex items-center justify-center gap-2 transition-all cursor-pointer ${
-              gradingMode === 'student'
-                ? 'bg-[#10B981] text-slate-950 shadow-sm'
-                : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <Smartphone className="w-4 h-4" />
-            <span>وضع الطالب الذاتي (QR Code)</span>
-          </button>
-        </div>
-
-        <div className="md:col-span-5 bg-white p-3 rounded-2xl border border-slate-200 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-600">PIN:</span>
-            <input
-              type="text"
-              maxLength={4}
-              value={pinInput}
-              onChange={(e) => setPinInput(e.target.value)}
-              className="w-16 px-2 py-1 rounded-lg border border-slate-300 text-center font-mono font-black text-xs"
-            />
+        {plan === 'free' && (
+          <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 text-xs font-bold text-amber-900 flex items-center justify-between">
+            <span>استهلاك التصحيح في الخطة المجانية: {gradedCount} / 15 طالب</span>
+            <span>متبقي {Math.max(0, 15 - gradedCount)} طالب</span>
           </div>
-          <button
-            onClick={() => onToggleLock(pinInput)}
-            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer ${
-              exam.isLocked
-                ? 'bg-rose-100 text-rose-800 border border-rose-300'
-                : 'bg-slate-100 text-slate-800 hover:bg-slate-200'
-            }`}
-          >
-            {exam.isLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-            <span>{exam.isLocked ? 'مغلق (افتح الاستقبال)' : 'إغلاق استقبال الإجابات'}</span>
-          </button>
-        </div>
-      </div>
+        )}
 
-      {plan === 'free' && (
-        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 text-xs font-bold text-amber-900 flex items-center justify-between">
-          <span>استهلاك التصحيح في الخطة المجانية: {gradedCount} / 15 طالب</span>
-          <span>متبقي {Math.max(0, 15 - gradedCount)} طالب</span>
-        </div>
-      )}
-
-      {gradingMode === 'student' && studentSubmittedReceipt ? (
-        <div className="bg-white rounded-3xl p-8 border-2 border-[#10B981] text-center space-y-4 max-w-lg mx-auto shadow-lg">
-          <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
-            <CheckCircle2 className="w-8 h-8" />
-          </div>
-          <h2 className="text-2xl font-black text-[#1E3A8A]">تم تسجيل إجاباتك بنجاح!</h2>
-          <p className="text-sm text-slate-600">
-            الطالب: <strong>{studentSubmittedReceipt.studentName}</strong> — نموذج ({studentSubmittedReceipt.modelLetter})
-          </p>
-          <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200">
-            <div className="text-xs text-slate-500">درجة الأسئلة الموضوعية:</div>
-            <div className="text-3xl font-black text-[#10B981] mt-1">
-              {studentSubmittedReceipt.objectiveScore} / {studentSubmittedReceipt.maxObjectiveScore}
-            </div>
-          </div>
-          <button
-            onClick={() => {
-              localStorage.removeItem(deviceLockKey);
-              setStudentSubmittedReceipt(null);
-            }}
-            className="text-xs font-bold text-slate-400 hover:text-slate-700 underline cursor-pointer"
-          >
-            إعادة تعيين قفل الجهاز (للمعاينة فقط)
-          </button>
-        </div>
-      ) : (
+        {/* Teacher Grading Form */}
         <form onSubmit={handleGradeSubmit} className="bg-white rounded-2xl p-6 border border-slate-200 shadow-2xs space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">اسم الطالب *</label>
+              <label className="block text-xs font-extrabold text-slate-700 mb-1.5">
+                اسم الطالب <span className="text-rose-600">*</span>
+              </label>
+              <div className="relative">
+                <input
+                  type="text"
+                  required
+                  value={studentName}
+                  onChange={(e) => setStudentName(e.target.value)}
+                  placeholder="اكتب اسم الطالب ثلاثي..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold focus:border-[#1E3A8A] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-extrabold text-slate-700 mb-1.5">
+                رقم واتساب ولي الأمر
+              </label>
               <input
-                type="text"
-                required
-                value={studentName}
-                onChange={(e) => setStudentName(e.target.value)}
-                placeholder="اكتب اسم الطالب ثلاثي..."
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold focus:border-[#1E3A8A] focus:outline-none"
+                type="tel"
+                dir="ltr"
+                value={parentPhone}
+                onChange={(e) => setParentPhone(e.target.value)}
+                placeholder="010XXXXXXXX"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold text-left focus:border-[#1E3A8A] focus:outline-none"
               />
             </div>
+
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">كود الطالب (اختياري)</label>
-              <input
-                type="text"
-                value={studentCode}
-                onChange={(e) => setStudentCode(e.target.value)}
-                placeholder="مثال: STD-105"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold focus:border-[#1E3A8A] focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">نموذج ورقة الطالب</label>
-              <div className="grid grid-cols-3 gap-1.5">
-                {Object.keys(exam.variants).map((m) => (
+              <label className="block text-xs font-extrabold text-slate-700 mb-1.5">
+                نموذج ورقة الطالب
+              </label>
+              <div className={`grid gap-1.5 ${availableModels.length === 1 ? 'grid-cols-1' : availableModels.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                {availableModels.map((m) => (
                   <button
                     type="button"
                     key={m}
@@ -3297,13 +2917,30 @@ function HybridGradingView({
                 ))}
               </div>
             </div>
+
+            <div>
+              <label className="block text-xs font-extrabold text-slate-700 mb-1.5">
+                درجة الأسئلة المقالية (من {maxEssay})
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  max={maxEssay}
+                  step="0.5"
+                  disabled={maxEssay === 0}
+                  value={maxEssay === 0 ? 0 : essayScoreInput}
+                  onChange={(e) => setEssayScoreInput(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-black text-center focus:border-[#1E3A8A] focus:outline-none disabled:opacity-50"
+                />
+                <span className="text-xs font-mono font-bold text-slate-500 shrink-0">/ {maxEssay}</span>
+              </div>
+            </div>
           </div>
 
-          {gradingMode === 'assistant' && (
-            <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-2.5 text-xs text-[#1E3A8A] font-bold">
-              💡 اختصار لوحة المفاتيح للمساعد: اضغط أرقام (1، 2، 3، 4) لتسجيل اختيارات الطالب بالترتيب بسرعة فائقة!
-            </div>
-          )}
+          <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-2.5 text-xs text-[#1E3A8A] font-bold">
+            💡 اختصار سريع: يمكنك الضغط على أرقام لوحة المفاتيح (1، 2، 3، 4) لتسجيل اختيارات الطالب بالترتيب في ثوانٍ!
+          </div>
 
           <div className="space-y-3">
             {variant.objectiveQuestions.map((q) => {
@@ -3315,7 +2952,7 @@ function HybridGradingView({
                 >
                   <div className="text-xs sm:text-sm font-bold text-slate-800">
                     <span className="inline-block ml-1.5 font-black text-[#1E3A8A]">س{q.displayNumber}:</span>
-                    {gradingMode === 'student' ? q.text : q.text.slice(0, 75) + (q.text.length > 75 ? '...' : '')}
+                    {q.text}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {q.options.map((opt, idx) => {
@@ -3344,24 +2981,55 @@ function HybridGradingView({
           <button
             type="submit"
             disabled={isSubmitting}
-            className="w-full py-4 rounded-2xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-black text-sm shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full py-4 rounded-2xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-black text-sm sm:text-base shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
           >
             <CheckCircle2 className="w-5 h-5 text-[#10B981]" />
-            <span>{isSubmitting ? 'جاري التصحيح وحساب الدرجة...' : 'اعتماد ورصد الدرجة الآن'}</span>
+            <span>{isSubmitting ? 'جاري التصحيح وحساب الدرجة...' : 'اعتماد ورصد الدرجة في الكشف الآن'}</span>
           </button>
         </form>
-      )}
+      </div>
     </div>
   );
 }
 
 // ============================================================================
-// MODULE 5B: RESULTS & EXCEL (.XLSX) + WHATSAPP PARENT REPORT DASHBOARD
+// MODULE 5B: RESULTS & EXCEL (.XLSX) + DIRECT PARENT WHATSAPP REPORT DASHBOARD
 // ============================================================================
 function ResultsExcelDashboardView({
   exam, exams, setSelectedExamId, submissions, onUpdateEssayScore,
-  onExportExcel, teacherProfile, onGoToGrading
+  onExportExcel, teacherProfile, onGoToGrading, onGoToGenerator
 }) {
+  if (!exam) {
+    return (
+      <div className="w-full px-4 sm:px-8 py-16 flex items-center justify-center">
+        <div className="bg-white rounded-3xl max-w-lg w-full p-8 border border-slate-200 shadow-sm text-center space-y-5">
+          <div className="w-16 h-16 rounded-2xl bg-blue-50 text-[#1E3A8A] flex items-center justify-center mx-auto">
+            <FileSpreadsheet className="w-8 h-8" />
+          </div>
+          <h2 className="text-2xl font-black text-[#1E3A8A]">كشف الدرجات فارغ حالياً</h2>
+          <p className="text-sm text-slate-600 leading-relaxed">
+            قم بإعداد امتحان وتصحيح أوراق الطلاب أولاً لتظهر هنا الدرجات وتقارير واتساب أولياء الأمور.
+          </p>
+          <button
+            onClick={onGoToGenerator}
+            className="w-full py-3.5 px-6 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-sm shadow-md flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>إعداد امتحان جديد الآن</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const formatEgyptWhatsAppNumber = (rawPhone) => {
+    const digits = String(rawPhone || '').replace(/\D/g, '');
+    if (!digits) return '';
+    if (digits.startsWith('20')) return digits;
+    if (digits.startsWith('0')) return `2${digits}`;
+    return digits;
+  };
+
   const buildWhatsAppParentLink = (sub) => {
     const total = sub.objectiveScore + sub.essayScore;
     const maxTotal = sub.maxObjectiveScore + sub.maxEssayScore;
@@ -3369,10 +3037,14 @@ function ResultsExcelDashboardView({
       ? `\n📌 الدروس التي تحتاج لمراجعة: ${sub.weakTopics.join('، ')}`
       : '\n🌟 مستوى ممتاز في جميع أجزاء الامتحان!';
 
+    const teacherSig = teacherProfile.name ? `${teacherProfile.title} / ${teacherProfile.name}` : 'إدارة المادة';
+
     const msg = encodeURIComponent(
-      `السلام عليكم ولي أمر الطالب/ة: *${sub.studentName}*\nمعكم مكتب ${teacherProfile.title} / ${teacherProfile.name} (${teacherProfile.subject})\n\n📊 نتيجة (${exam.title}):\n• الدرجة النهائية: *${total} من ${maxTotal}*\n• النموذج: (${sub.modelLetter})${weakText}\n\nنتمنى له دوام التفوق والنجاح 🎓`
+      `السلام عليكم ولي أمر الطالب/ة: *${sub.studentName}*\nمعكم مكتب ${teacherSig} (${teacherProfile.subject || exam.gradeLevel})\n\n📊 نتيجة (${exam.title}):\n• الدرجة النهائية: *${total} من ${maxTotal}*\n• النموذج: (${sub.modelLetter})${weakText}\n\nنتمنى له دوام التفوق والنجاح 🎓`
     );
-    return `https://wa.me/?text=${msg}`;
+
+    const waPhone = formatEgyptWhatsAppNumber(sub.parentPhone);
+    return waPhone ? `https://wa.me/${waPhone}?text=${msg}` : `https://wa.me/?text=${msg}`;
   };
 
   return (
@@ -3381,20 +3053,22 @@ function ResultsExcelDashboardView({
         <div>
           <h1 className="text-2xl font-black text-[#1E3A8A]">كشف الدرجات وتحليل مستوى الطلاب</h1>
           <p className="text-xs text-slate-500 mt-1">
-            عدّل درجة الأسئلة المقالية يدوياً ليتم حساب المجموع تلقائياً وتصديره إلى شيت Excel.
+            يتم رصد درجات الموضوعي والمقالي تلقائياً مع إمكانية التعديل وإرسال النتيجة لرقم ولي الأمر عبر واتساب.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <select
-            value={exam.id}
-            onChange={(e) => setSelectedExamId(e.target.value)}
-            className="px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold bg-white"
-          >
-            {exams.map(ex => (
-              <option key={ex.id} value={ex.id}>امتحان #{ex.id} — {ex.title}</option>
-            ))}
-          </select>
+          {exams.length > 1 && (
+            <select
+              value={exam.id}
+              onChange={(e) => setSelectedExamId(e.target.value)}
+              className="px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold"
+            >
+              {exams.map(ex => (
+                <option key={ex.id} value={ex.id}>{ex.title}</option>
+              ))}
+            </select>
+          )}
 
           <button
             onClick={onGoToGrading}
@@ -3406,7 +3080,8 @@ function ResultsExcelDashboardView({
 
           <button
             onClick={onExportExcel}
-            className="px-5 py-2.5 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-xs shadow-sm flex items-center gap-2 cursor-pointer"
+            disabled={submissions.length === 0}
+            className="px-5 py-2.5 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-xs shadow-sm flex items-center gap-2 cursor-pointer disabled:opacity-50"
           >
             <FileSpreadsheet className="w-4 h-4" />
             <span>تصدير Excel (.xlsx)</span>
@@ -3418,20 +3093,21 @@ function ResultsExcelDashboardView({
         <table className="w-full text-right border-collapse">
           <thead>
             <tr className="bg-slate-50 border-b border-slate-200 text-xs font-extrabold text-slate-600">
-              <th className="py-3.5 px-4">الطالب والكود</th>
+              <th className="py-3.5 px-4">اسم الطالب</th>
+              <th className="py-3.5 px-3">رقم ولي الأمر</th>
               <th className="py-3.5 px-3">النموذج</th>
-              <th className="py-3.5 px-3">الموضوعي (آلي)</th>
-              <th className="py-3.5 px-3">المقالي (يدوي)</th>
+              <th className="py-3.5 px-3">الموضوعي</th>
+              <th className="py-3.5 px-3">المقالي</th>
               <th className="py-3.5 px-3">المجموع الكلي</th>
               <th className="py-3.5 px-4">نقاط الضعف للمراجعة</th>
-              <th className="py-3.5 px-4 text-center">تقرير ولي الأمر</th>
+              <th className="py-3.5 px-4 text-center">إرسال لولي الأمر</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-sm">
             {submissions.length === 0 ? (
               <tr>
-                <td colSpan={7} className="py-10 text-center text-slate-500 font-bold text-sm">
-                  لا توجد أوراق مصححة لهذا الامتحان بعد. ابدأ من صفحة التصحيح والـ QR!
+                <td colSpan={8} className="py-10 text-center text-slate-500 font-bold text-sm">
+                  لا توجد أوراق مصححة لهذا الامتحان بعد. اضغط على "تصحيح طالب جديد" لبدء الرصد!
                 </td>
               </tr>
             ) : (
@@ -3442,7 +3118,10 @@ function ResultsExcelDashboardView({
                   <tr key={sub.id} className="hover:bg-slate-50/70 transition-colors">
                     <td className="py-3.5 px-4">
                       <div className="font-extrabold text-slate-900">{sub.studentName}</div>
-                      <div className="text-[11px] font-mono text-slate-400">{sub.studentCode} • {sub.mode}</div>
+                      <div className="text-[11px] text-slate-400">وقت الرصد: {sub.submittedAt}</div>
+                    </td>
+                    <td className="py-3.5 px-3 font-mono text-xs font-bold text-slate-700" dir="ltr">
+                      {sub.parentPhone || '—'}
                     </td>
                     <td className="py-3.5 px-3">
                       <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-[#1E3A8A] font-black text-xs">
@@ -3495,10 +3174,10 @@ function ResultsExcelDashboardView({
                         href={buildWhatsAppParentLink(sub)}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-extrabold text-xs transition-colors"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-extrabold text-xs transition-colors"
                       >
                         <Send className="w-3.5 h-3.5" />
-                        <span>واتساب ولي الأمر</span>
+                        <span>{sub.parentPhone ? 'إرسال لولي الأمر' : 'مشاركة واتساب'}</span>
                       </a>
                     </td>
                   </tr>
