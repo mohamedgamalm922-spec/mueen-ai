@@ -1712,7 +1712,7 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onActivateCode, onC
   const [activationCodeInput, setActivationCodeInput] = useState('');
 
   const VODAFONE_CASH_NUMBER = '01068309704';
-  const WHATSAPP_RECEIPT_NUMBER = '01125401973';
+  const WHATSAPP_RECEIPT_NUMBER = '01125402973';
 
   const senderLine = senderPhone.trim()
     ? `الرقم المحوّل منه: ${senderPhone.trim()}`
@@ -4173,7 +4173,7 @@ function StudentCertificateModal({ student, exam, teacherProfile, onClose }) {
           <div className="grid grid-cols-2 gap-6 pt-6 border-t border-slate-200 text-xs font-extrabold text-slate-700">
             <div className="space-y-1">
               <div className="text-slate-400">تاريخ الإصدار</div>
-              <div>{new Date().toLocaleDateString('ar-EG')}</div>
+01125401973              <div>{new Date().toLocaleDateString('ar-EG')}</div>
             </div>
             <div className="space-y-1">
               <div className="text-slate-400">توقيع المعلم</div>
