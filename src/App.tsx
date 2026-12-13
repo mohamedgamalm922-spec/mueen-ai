@@ -1628,14 +1628,22 @@ function LandingPageView({ authUser, plan, userExamsCreatedCount, onStart, onOpe
 }
 
 // ============================================================================
-// CHECKOUT & SINGLE-USE ACTIVATION MODAL (VODAFONE CASH — 01068309704)
+// CHECKOUT & SINGLE-USE ACTIVATION MODAL (VODAFONE CASH + WHATSAPP RECEIPT)
 // ============================================================================
 function CheckoutModal({ planInfo, authUser, teacherProfile, onActivateCode, onClose }) {
   const [teacherEmail] = useState(authUser?.email || '');
+  const [senderPhone, setSenderPhone] = useState('');
   const [activationCodeInput, setActivationCodeInput] = useState('');
 
+  const VODAFONE_CASH_NUMBER = '01068309704';
+  const WHATSAPP_RECEIPT_NUMBER = '01125401973';
+
+  const senderLine = senderPhone.trim()
+    ? `الرقم المحوّل منه: ${senderPhone.trim()}`
+    : 'الرقم المحوّل منه: (اكتب الرقم الذي حوّلت منه هنا)';
+
   const whatsappMessage = encodeURIComponent(
-    `السلام عليكم فريق منصة مُعِين 👋\nأرغب في تفعيل اشتراك: *${planInfo.name}* (${planInfo.price})\nالبريد الإلكتروني المسجّل: ${teacherEmail}\nالاسم: ${teacherProfile.title} / ${teacherProfile.name || authUser?.name || ''}\nطريقة التحويل: فودافون كاش (01068309704)\n(مرفق صورة إيصال التحويل)`
+    `السلام عليكم فريق منصة مُعِين\nأرغب في تفعيل اشتراك: *${planInfo.name}* (${planInfo.price})\nالبريد الإلكتروني المسجّل: ${teacherEmail}\nالاسم: ${teacherProfile.title} / ${teacherProfile.name || authUser?.name || ''}\nطريقة التحويل: فودافون كاش (${VODAFONE_CASH_NUMBER})\n${senderLine}\n(مرفق صورة إيصال التحويل)`
   );
 
   const handleCodeSubmit = (e) => {
@@ -1649,7 +1657,9 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onActivateCode, onC
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <div>
             <h3 className="font-black text-lg text-[#1E3A8A]">تفعيل الاشتراك عبر فودافون كاش</h3>
-            <p className="text-xs text-slate-500">{planInfo.name} — القيمة: <strong className="text-slate-900">{planInfo.price}</strong></p>
+            <p className="text-xs text-slate-500">
+              {planInfo.name} — القيمة: <strong className="text-slate-900">{planInfo.price}</strong>
+            </p>
           </div>
           <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer">
             <X className="w-5 h-5" />
@@ -1663,7 +1673,7 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onActivateCode, onC
           </div>
         )}
 
-        <div className="bg-rose-50/70 border border-rose-200 rounded-xl p-4 space-y-2.5 text-sm">
+        <div className="bg-rose-50/70 border border-rose-200 rounded-xl p-4 space-y-3 text-sm">
           <div className="font-black text-rose-700 text-xs">الخطوة الأولى: التحويل عبر فودافون كاش (Vodafone Cash)</div>
           <div className="font-bold text-slate-800 text-xs sm:text-sm">
             ١. حوّل مبلغ <span className="text-rose-600 font-black">{planInfo.price}</span> إلى رقم فودافون كاش التالي:
@@ -1672,19 +1682,36 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onActivateCode, onC
             dir="ltr"
             className="bg-white border-2 border-rose-300 rounded-xl p-3 text-center font-mono text-xl font-black text-[#1E3A8A] tracking-wider select-all"
           >
-            01068309704
+            {VODAFONE_CASH_NUMBER}
           </div>
-          <p className="text-xs text-slate-600">
-            ٢. ابعت صورة إيصال التحويل على واتساب لاستلام <strong>كود تفعيل خاص بحسابك لمرة واحدة</strong>.
+
+          <div className="space-y-1.5 pt-1">
+            <label className="block text-xs font-extrabold text-slate-800">
+              الرقم الذي قمت بالتحويل منه (لمطابقة الإيصال):
+            </label>
+            <input
+              type="tel"
+              dir="ltr"
+              value={senderPhone}
+              onChange={(e) => setSenderPhone(e.target.value)}
+              placeholder="010XXXXXXXX"
+              className="w-full px-3.5 py-2 rounded-xl border border-rose-300 text-sm font-mono font-bold text-left focus:border-[#1E3A8A] focus:outline-none"
+            />
+          </div>
+
+          <p className="text-xs text-slate-600 leading-relaxed">
+            ٢. ابعت <strong>صورة إيصال التحويل + الرقم المحوّل منه</strong> على واتساب رقم{' '}
+            <strong dir="ltr" className="font-mono text-slate-900">{WHATSAPP_RECEIPT_NUMBER}</strong>{' '}
+            لاستلام <strong>كود تفعيل خاص بحسابك لمرة واحدة</strong>.
           </p>
           <a
-            href={`https://wa.me/201068309704?text=${whatsappMessage}`}
+            href={`https://wa.me/2${WHATSAPP_RECEIPT_NUMBER}?text=${whatsappMessage}`}
             target="_blank"
             rel="noreferrer"
             className="w-full flex items-center justify-center gap-2 bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black py-3 px-4 rounded-xl text-xs sm:text-sm shadow-sm transition-all"
           >
             <Send className="w-4 h-4" />
-            <span>إرسال الإيصال عبر واتساب واستلام كود التفعيل</span>
+            <span>إرسال الإيصال والرقم المحوّل منه عبر واتساب ({WHATSAPP_RECEIPT_NUMBER})</span>
           </a>
         </div>
 
@@ -2240,7 +2267,6 @@ function ExamGeneratorOnlyView({
       const effectiveCount = plan === 'free' ? Math.min(15, questionCount) : questionCount;
       const trimmedAiPrompt = plan !== 'free' ? aiCustomPrompt.trim() : '';
 
-      // Combine custom AI prompt safely so it works even if backend reads sourceText directly
       const enrichedSourceText = trimmedAiPrompt
         ? `${sourceText}\n\n[توجيهات وملاحظات إضافية من المعلم للتركيز عليها أثناء وضع الأسئلة]:\n${trimmedAiPrompt}`.trim()
         : sourceText;
