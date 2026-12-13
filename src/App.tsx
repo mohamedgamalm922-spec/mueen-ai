@@ -1,23 +1,21 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   BookOpen, FileText, QrCode, CheckCircle2, Sparkles, ShieldCheck,
-  Printer, Download, Users, Award, Sliders, Upload, Image as ImageIcon,
-  Copy, Lock, Unlock, Smartphone, Send, ChevronLeft, ChevronRight,
-  Plus, Trash2, Eye, RefreshCw, AlertCircle, Check, X, Building2,
-  Phone, GraduationCap, LayoutTemplate, FileSpreadsheet, Zap,
-  Clock, HelpCircle, BarChart3, ArrowLeft, ExternalLink, Settings,
-  LogIn, LogOut, UserPlus, Mail, KeyRound
+  Printer, Download, Award, Upload, Image as ImageIcon,
+  Lock, Unlock, Smartphone, Send, ChevronLeft,
+  Plus, RefreshCw, AlertCircle, Check, X,
+  GraduationCap, LayoutTemplate, FileSpreadsheet, Zap,
+  LogIn, LogOut, UserPlus, Menu
 } from 'lucide-react';
 import { MuEenBackendService } from './ai';
 
 // ============================================================================
-// 1. CLIENT-SIDE UTILITIES: EXTERNAL SCRIPTS LOADER & PURE BROWSER PDF COUNTER
+// 1. CLIENT-SIDE UTILITIES: FULL-SCREEN RESET, SCRIPTS & PDF PAGE COUNTER
 // ============================================================================
 function useExternalScripts() {
   const [loaded, setLoaded] = useState({ docx: false, xlsx: false });
 
   useEffect(() => {
-    // Inject Cairo Google Font & RTL styling safely
     if (!document.getElementById('mueen-cairo-font')) {
       const link = document.createElement('link');
       link.id = 'mueen-cairo-font';
@@ -26,7 +24,24 @@ function useExternalScripts() {
       document.head.appendChild(link);
     }
 
-    // Inject dedicated @media print stylesheet for crisp A4 Arabic PDF export
+    // Override Vite's default #root max-width/padding so the platform fills 100% of the laptop screen
+    if (!document.getElementById('mueen-layout-reset')) {
+      const layoutStyle = document.createElement('style');
+      layoutStyle.id = 'mueen-layout-reset';
+      layoutStyle.textContent = `
+        html, body, #root {
+          width: 100% !important;
+          max-width: 100% !important;
+          min-height: 100vh !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          overflow-x: hidden !important;
+          background-color: #F8FAFC !important;
+        }
+      `;
+      document.head.appendChild(layoutStyle);
+    }
+
     if (!document.getElementById('mueen-print-styles')) {
       const style = document.createElement('style');
       style.id = 'mueen-print-styles';
@@ -89,32 +104,23 @@ function useExternalScripts() {
   return loaded;
 }
 
-/**
-- Pure browser PDF page counter (zero external ESM dependencies).
-- Inspects PDF binary structure for /Type /Page dictionary objects (excluding /Type /Pages)
-- and /Count entries in the page tree so oversized PDFs (>15 pages) are strictly rejected.
- */
 async function countPdfPagesInBrowser(file) {
   const arrayBuffer = await file.arrayBuffer();
   const bytes = new Uint8Array(arrayBuffer);
 
-  // Verify %PDF header signature
   const header = String.fromCharCode(...bytes.slice(0, 8));
   if (!header.includes('%PDF')) {
     throw new Error('INVALID_PDF');
   }
 
-  // Decode binary bytes using latin1 so byte offsets stay 1:1
   const decoder = new TextDecoder('latin1');
   const rawText = decoder.decode(bytes);
 
-  // Match individual /Type /Page objects (not followed by 's' as in /Type /Pages)
   const pageMatches = rawText.match(/\/Type\s*\/Page\b(?!s)/g);
   if (pageMatches && pageMatches.length > 0) {
     return pageMatches.length;
   }
 
-  // Fallback: inspect /Count N in root /Pages dictionary
   const countMatches = [...rawText.matchAll(/\/Type\s*\/Pages[\s\S]{0,250}?\/Count\s+(\d+)/g)];
   if (countMatches.length > 0) {
     const counts = countMatches.map(m => parseInt(m[1], 10)).filter(n => !Number.isNaN(n));
@@ -127,7 +133,7 @@ async function countPdfPagesInBrowser(file) {
 }
 
 // ============================================================================
-// 2. CRISP SVG QR CODE GENERATOR (ZERO EXTERNAL DEPENDENCIES)
+// 2. CRISP SVG QR CODE GENERATOR
 // ============================================================================
 function ExamQrCode({ value, size = 84 }) {
   const matrix = useMemo(() => {
@@ -472,13 +478,13 @@ const INITIAL_SUBMISSIONS = [
 // ============================================================================
 const STORAGE_KEYS = {
   AUTH_USER: 'mueen_auth_teacher_v1',
+  REGISTERED_USERS: 'mueen_registered_teachers_v1',
   BRANDING: 'mueen_teacher_branding_v1'
 };
 
 export default function App() {
   useExternalScripts();
 
-  // Authenticated Teacher Session State (persisted in localStorage)
   const [authUser, setAuthUser] = useState(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.AUTH_USER);
@@ -488,22 +494,18 @@ export default function App() {
     }
   });
   const [postAuthTargetTab, setPostAuthTargetTab] = useState('generator');
-
-  // Navigation State ('landing' | 'auth' | 'generator' | 'preview' | 'branding' | 'grading' | 'results')
   const [activeTab, setActiveTab] = useState('landing');
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
-  // Toast Notification System (No alert/confirm)
   const [toast, setToast] = useState(null);
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 4500);
   };
 
-  // Subscription Plan State — Strictly 'free' (الخطة المجانية) by default
   const [plan, setPlan] = useState('free');
   const [checkoutPlan, setCheckoutPlan] = useState(null);
 
-  // One-Time Teacher Branding Profile persisted in localStorage
   const [teacherProfile, setTeacherProfile] = useState(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.BRANDING);
@@ -531,12 +533,12 @@ export default function App() {
     });
   };
 
-  // Auth Gate Helper
-  const navigateProtected = (targetTab) => {
-    if (!authUser) {
+  const navigateTo = (targetTab, isProtected = false) => {
+    setIsDrawerOpen(false);
+    if (isProtected && !authUser) {
       setPostAuthTargetTab(targetTab);
       setActiveTab('auth');
-      showToast('يرجى تسجيل الدخول أو إنشاء حساب معلم مجاني أولاً للمتابعة', 'error');
+      showToast('يرجى إنشاء حساب معلم أو تسجيل الدخول بحساب مسجّل للمتابعة', 'error');
       return;
     }
     setActiveTab(targetTab);
@@ -554,12 +556,13 @@ export default function App() {
         subject: userObj.subject || prev.subject
       }));
     }
-    showToast(`أهلاً بك يا ${userObj.name || 'أستاذنا الفاضل'}! حسابك مفعل الآن على الباقة المجانية.`);
+    showToast(`أهلاً بك يا ${userObj.name || 'أستاذنا الفاضل'}! حسابك مفعل الآن.`);
     setActiveTab(postAuthTargetTab || 'generator');
   };
 
   const handleLogout = () => {
     setAuthUser(null);
+    setIsDrawerOpen(false);
     try {
       localStorage.removeItem(STORAGE_KEYS.AUTH_USER);
     } catch {}
@@ -567,7 +570,6 @@ export default function App() {
     showToast('تم تسجيل الخروج بنجاح.');
   };
 
-  // Exams & Submissions State
   const [exams, setExams] = useState([INITIAL_SAMPLE_EXAM]);
   const [selectedExamId, setSelectedExamId] = useState('405');
   const [generatedExam, setGeneratedExam] = useState(null);
@@ -601,7 +603,6 @@ export default function App() {
     );
   };
 
-  // 1-Click Excel (.xlsx) Export
   const handleExportExcel = () => {
     const rows = examSubmissions.map((s, idx) => ({
       'م': idx + 1,
@@ -643,16 +644,27 @@ export default function App() {
     }
   };
 
+  const navItems = [
+    { id: 'landing', label: 'الرئيسية والباقات', desc: 'نظرة عامة وخطط الاشتراك', icon: Award, protected: false },
+    { id: 'generator', label: 'مولّد الامتحانات الذكي', desc: 'توليد الأسئلة من الدرس أو PDF', icon: Sparkles, protected: true },
+    { id: 'preview', label: 'معاينة وطباعة الامتحان', desc: 'تصدير Word و PDF للنماذج', icon: Printer, protected: true },
+    { id: 'branding', label: 'هوية المدرس والسنتر', desc: 'تخصيص اللوجو والترويسة', icon: LayoutTemplate, protected: true },
+    { id: 'grading', label: 'التصحيح الآلي والـ QR', desc: 'رصد درجات الطلاب بسرعة', icon: QrCode, protected: true },
+    { id: 'results', label: 'كشف الدرجات و Excel', desc: 'التقارير ورسائل ولي الأمر', icon: FileSpreadsheet, protected: true }
+  ];
+
+  const activeNavObj = navItems.find(n => n.id === activeTab);
+
   return (
     <div
       dir="rtl"
       style={{ fontFamily: "'Cairo', system-ui, -apple-system, sans-serif" }}
-      className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col selection:bg-[#10B981]/20 selection:text-[#1E3A8A]"
+      className="w-full min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col selection:bg-[#10B981]/20 selection:text-[#1E3A8A]"
     >
       {/* Toast Notification Banner */}
       {toast && (
         <div
-          className={`fixed bottom-5 left-5 z-50 flex items-center gap-3 px-5 py-3.5 rounded-2xl shadow-xl border text-sm font-bold transition-all ${
+          className={`fixed bottom-5 left-5 z-50 flex items-center gap-3 px-5 py-3.5 rounded-2xl shadow-xl border text-sm font-bold transition-all max-w-md ${
             toast.type === 'error'
               ? 'bg-rose-950 text-white border-rose-700'
               : 'bg-[#1E3A8A] text-white border-blue-700'
@@ -667,73 +679,58 @@ export default function App() {
         </div>
       )}
 
-      {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-          {/* Brand Logo */}
-          <button
-            onClick={() => setActiveTab('landing')}
-            className="flex items-center gap-2.5 text-right focus:outline-none group cursor-pointer"
-          >
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#1E3A8A] to-blue-700 flex items-center justify-center text-white shadow-md group-hover:scale-105 transition-transform">
-              <Sparkles className="w-5 h-5 text-[#10B981]" />
-            </div>
-            <div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-xl font-black text-[#1E3A8A] tracking-tight">مُعِين</span>
-                <span className="text-xs font-extrabold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">AI</span>
+      {/* Sleek Full-Width Header with 3-Bar Hamburger Menu */}
+      <header className="sticky top-0 z-40 w-full bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-2xs">
+        <div className="w-full px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
+          {/* Right Side: 3-Bar Hamburger Button + Brand Logo */}
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setIsDrawerOpen(true)}
+              aria-label="فتح القائمة الرئيسية"
+              className="w-11 h-11 rounded-xl bg-slate-100 hover:bg-[#1E3A8A] text-[#1E3A8A] hover:text-white border border-slate-200 flex items-center justify-center transition-all cursor-pointer shadow-2xs"
+            >
+              <Menu className="w-6 h-6" />
+            </button>
+
+            <button
+              onClick={() => navigateTo('landing', false)}
+              className="flex items-center gap-2.5 text-right focus:outline-none group cursor-pointer"
+            >
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#1E3A8A] to-blue-700 flex items-center justify-center text-white shadow-md group-hover:scale-105 transition-transform">
+                <Sparkles className="w-5 h-5 text-[#10B981]" />
               </div>
-              <p className="text-[11px] text-slate-500 font-medium hidden sm:block">مساعد المعلم الذكي للامتحانات والتصحيح</p>
-            </div>
-          </button>
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xl font-black text-[#1E3A8A] tracking-tight">مُعِين</span>
+                  <span className="text-xs font-extrabold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">AI</span>
+                </div>
+                <p className="text-[11px] text-slate-500 font-medium hidden sm:block">
+                  {activeNavObj ? activeNavObj.label : 'مساعد المعلم الذكي للامتحانات والتصحيح'}
+                </p>
+              </div>
+            </button>
+          </div>
 
-          {/* Main App Navigation */}
-          <nav className="flex items-center gap-1 sm:gap-2 overflow-x-auto py-1">
-            {[
-              { id: 'landing', label: 'الرئيسية والباقات', icon: Award, protected: false },
-              { id: 'generator', label: 'مولّد الامتحانات', icon: Sparkles, protected: true },
-              { id: 'preview', label: 'معاينة وطباعة الامتحان', icon: Printer, protected: true },
-              { id: 'branding', label: 'هوية المدرس', icon: LayoutTemplate, protected: true },
-              { id: 'grading', label: 'التصحيح والـ QR', icon: QrCode, protected: true },
-              { id: 'results', label: 'الدرجات و Excel', icon: FileSpreadsheet, protected: true }
-            ].map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => (item.protected ? navigateProtected(item.id) : setActiveTab(item.id))}
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-all cursor-pointer ${
-                    isActive
-                      ? 'bg-[#1E3A8A] text-white shadow-sm'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-[#1E3A8A]'
-                  }`}
-                >
-                  <Icon className={`w-4 h-4 ${isActive ? 'text-[#10B981]' : 'text-slate-400'}`} />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Account Status & Auth Actions */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Left Side: Account Badge & Auth Button */}
+          <div className="flex items-center gap-2.5 shrink-0">
             {authUser ? (
               <>
-                <span className={`hidden xl:inline-flex items-center gap-1 text-xs font-extrabold px-2.5 py-1 rounded-full ${
-                  plan === 'free'
-                    ? 'bg-slate-100 text-slate-700 border border-slate-200'
-                    : 'bg-emerald-100 text-emerald-900 border border-emerald-300'
-                }`}>
-                  {plan === 'free' ? 'الخطة المجانية' : 'الباقة المدفوعة Pro'}
-                </span>
+                <div className="hidden md:flex items-center gap-2 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl">
+                  <span className="text-xs font-extrabold text-slate-800">{authUser.name}</span>
+                  <span className={`text-[11px] font-extrabold px-2 py-0.5 rounded-full ${
+                    plan === 'free'
+                      ? 'bg-amber-100 text-amber-900'
+                      : 'bg-emerald-100 text-emerald-900'
+                  }`}>
+                    {plan === 'free' ? 'الخطة المجانية' : 'الباقة المدفوعة Pro'}
+                  </span>
+                </div>
                 <button
                   onClick={handleLogout}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-extrabold transition-colors cursor-pointer"
-                  title="تسجيل الخروج"
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-extrabold transition-colors cursor-pointer"
                 >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">تسجيل الخروج</span>
+                  <LogOut className="w-4 h-4" />
+                  <span>تسجيل الخروج</span>
                 </button>
               </>
             ) : (
@@ -742,9 +739,9 @@ export default function App() {
                   setPostAuthTargetTab('generator');
                   setActiveTab('auth');
                 }}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 text-xs font-black shadow-2xs transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 text-xs sm:text-sm font-black shadow-2xs transition-colors cursor-pointer"
               >
-                <LogIn className="w-3.5 h-3.5" />
+                <LogIn className="w-4 h-4" />
                 <span>دخول المعلمين</span>
               </button>
             )}
@@ -752,12 +749,125 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content Area */}
-      <main className="flex-1">
+      {/* Slide-Over Side Navigation Drawer (Triggered by 3-Bar Menu) */}
+      {isDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex">
+          {/* Backdrop */}
+          <div
+            onClick={() => setIsDrawerOpen(false)}
+            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity"
+          />
+
+          {/* Right Drawer Panel */}
+          <aside className="relative z-10 w-80 max-w-[85vw] bg-white h-full shadow-2xl border-l border-slate-200 flex flex-col justify-between overflow-y-auto">
+            <div className="p-5 space-y-6">
+              {/* Drawer Header */}
+              <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-[#1E3A8A] text-white flex items-center justify-center">
+                    <Sparkles className="w-5 h-5 text-[#10B981]" />
+                  </div>
+                  <div>
+                    <div className="font-black text-base text-[#1E3A8A]">قائمة منصة مُعِين</div>
+                    <div className="text-[11px] text-slate-500">التنقل السريع بين الأدوات</div>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setIsDrawerOpen(false)}
+                  className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Teacher Profile Card in Drawer */}
+              {authUser ? (
+                <div className="bg-gradient-to-l from-blue-50 to-slate-50 border border-blue-100 rounded-2xl p-4 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-[#1E3A8A]">{authUser.name}</span>
+                    <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                      plan === 'free' ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-900'
+                    }`}>
+                      {plan === 'free' ? 'مجاني' : 'Pro'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 truncate" dir="ltr">{authUser.email}</div>
+                  <div className="text-[11px] font-bold text-slate-700">{teacherProfile.subject}</div>
+                </div>
+              ) : (
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+                  <div className="text-xs font-bold text-slate-700">سجّل حسابك المجاني للوصول لجميع أدوات إعداد وتصحيح الامتحانات</div>
+                  <button
+                    onClick={() => {
+                      setIsDrawerOpen(false);
+                      setPostAuthTargetTab('generator');
+                      setActiveTab('auth');
+                    }}
+                    className="w-full py-2.5 rounded-xl bg-[#10B981] text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <UserPlus className="w-4 h-4" />
+                    <span>إنشاء حساب / تسجيل الدخول</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Vertical Navigation List */}
+              <nav className="space-y-1.5">
+                {navItems.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => navigateTo(item.id, item.protected)}
+                      className={`w-full flex items-center gap-3 p-3 rounded-2xl text-right transition-all cursor-pointer ${
+                        isActive
+                          ? 'bg-[#1E3A8A] text-white shadow-md'
+                          : 'hover:bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                        isActive ? 'bg-white/15 text-[#10B981]' : 'bg-slate-100 text-[#1E3A8A]'
+                      }`}>
+                        <Icon className="w-5 h-5" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-xs sm:text-sm font-extrabold truncate">{item.label}</div>
+                        <div className={`text-[11px] truncate ${isActive ? 'text-blue-200' : 'text-slate-400'}`}>
+                          {item.desc}
+                        </div>
+                      </div>
+                      {item.protected && !authUser && (
+                        <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+
+            {/* Drawer Footer */}
+            <div className="p-5 border-t border-slate-100 space-y-2">
+              {authUser && (
+                <button
+                  onClick={handleLogout}
+                  className="w-full py-2.5 px-4 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>تسجيل الخروج من الحساب</span>
+                </button>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area — Full Screen Width */}
+      <main className="flex-1 w-full">
         {activeTab === 'landing' && (
           <LandingPageView
-            onStart={() => navigateProtected('generator')}
-            onOpenGrading={() => navigateProtected('grading')}
+            onStart={() => navigateTo('generator', true)}
+            onOpenGrading={() => navigateTo('grading', true)}
             onSelectPlan={(p) => setCheckoutPlan(p)}
           />
         )}
@@ -846,7 +956,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Checkout Modal (Vodafone Cash / InstaPay + WhatsApp Activation — NO instant free upgrade) */}
+      {/* Checkout Modal */}
       {checkoutPlan && (
         <CheckoutModal
           planInfo={checkoutPlan}
@@ -856,9 +966,9 @@ export default function App() {
         />
       )}
 
-      {/* Footer with Discreet Developer Demo Toggle */}
-      <footer className="bg-white border-t border-slate-200 py-6 mt-12">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+      {/* Full-Width Footer */}
+      <footer className="w-full bg-white border-t border-slate-200 py-6 mt-12">
+        <div className="w-full px-4 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
           <div className="flex items-center gap-2">
             <span className="font-extrabold text-[#1E3A8A] text-sm">مُعِين - Mu'een AI</span>
             <span>• منصة المعلم العربي لإعداد وتصحيح الامتحانات بالذكاء الاصطناعي</span>
@@ -890,7 +1000,7 @@ export default function App() {
 }
 
 // ============================================================================
-// TEACHER AUTHENTICATION VIEW (LOGIN & SIGN-UP GATE)
+// STRICT TEACHER AUTHENTICATION VIEW (MUST REGISTER BEFORE LOGGING IN)
 // ============================================================================
 function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
   const [authMode, setAuthMode] = useState('register');
@@ -898,32 +1008,101 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [subject, setSubject] = useState('');
+  const [authError, setAuthError] = useState('');
+
+  const getRegisteredUsers = () => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.REGISTERED_USERS);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const saveRegisteredUsers = (usersList) => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.REGISTERED_USERS, JSON.stringify(usersList));
+    } catch {}
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!email.trim() || !password.trim()) {
-      showToast('يرجى إدخال البريد الإلكتروني وكلمة المرور', 'error');
-      return;
-    }
-    if (authMode === 'register' && (!name.trim() || !subject.trim())) {
-      showToast('يرجى إدخال اسم المعلم والمادة الدراسية لإتمام التسجيل', 'error');
+    setAuthError('');
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const trimmedPassword = password.trim();
+
+    if (!normalizedEmail || !trimmedPassword) {
+      const msg = 'يرجى إدخال البريد الإلكتروني وكلمة المرور.';
+      setAuthError(msg);
+      showToast(msg, 'error');
       return;
     }
 
-    const teacherData = {
-      email: email.trim(),
-      name: authMode === 'register' ? name.trim() : (email.split('@')[0] || 'معلم مُعِين'),
-      subject: authMode === 'register' ? subject.trim() : 'المواد الدراسية',
-      plan: 'free',
-      loggedInAt: new Date().toISOString()
-    };
+    const registeredUsers = getRegisteredUsers();
 
-    onAuthSuccess(teacherData);
+    if (authMode === 'register') {
+      if (!name.trim() || !subject.trim()) {
+        const msg = 'يرجى إدخال اسم المعلم والمادة الدراسية لإتمام إنشاء الحساب.';
+        setAuthError(msg);
+        showToast(msg, 'error');
+        return;
+      }
+
+      if (trimmedPassword.length < 6) {
+        const msg = 'كلمة المرور يجب أن تتكون من 6 أحرف أو أرقام على الأقل.';
+        setAuthError(msg);
+        showToast(msg, 'error');
+        return;
+      }
+
+      const alreadyExists = registeredUsers.some(u => u.email === normalizedEmail);
+      if (alreadyExists) {
+        const msg = 'هذا البريد الإلكتروني مسجّل بالفعل! انتقل إلى تبويب "تسجيل الدخول" للدخول لحسابك.';
+        setAuthError(msg);
+        showToast(msg, 'error');
+        return;
+      }
+
+      const newTeacher = {
+        email: normalizedEmail,
+        password: trimmedPassword,
+        name: name.trim(),
+        subject: subject.trim(),
+        plan: 'free',
+        createdAt: new Date().toISOString()
+      };
+
+      saveRegisteredUsers([...registeredUsers, newTeacher]);
+
+      const { password: _hidden, ...safeSessionUser } = newTeacher;
+      onAuthSuccess(safeSessionUser);
+      return;
+    }
+
+    // Strict Login Verification: Account MUST exist in registered users list with matching password
+    const matchedUser = registeredUsers.find(u => u.email === normalizedEmail);
+    if (!matchedUser) {
+      const msg = 'هذا البريد الإلكتروني غير مسجّل لدينا. يرجى الضغط على "إنشاء حساب جديد" أولاً.';
+      setAuthError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+
+    if (matchedUser.password !== trimmedPassword) {
+      const msg = 'كلمة المرور غير صحيحة. تأكد من كلمة المرور وأعد المحاولة.';
+      setAuthError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+
+    const { password: _hidden, ...safeSessionUser } = matchedUser;
+    onAuthSuccess(safeSessionUser);
   };
 
   return (
-    <div className="max-w-md mx-auto px-4 py-12">
-      <div className="bg-white rounded-3xl p-7 border border-slate-200 shadow-xl space-y-6">
+    <div className="w-full px-4 py-12 flex items-center justify-center">
+      <div className="bg-white rounded-3xl max-w-md w-full p-7 border border-slate-200 shadow-xl space-y-6">
         <div className="text-center space-y-2">
           <div className="w-12 h-12 rounded-2xl bg-[#1E3A8A] text-white flex items-center justify-center mx-auto shadow-md">
             <GraduationCap className="w-6 h-6 text-[#10B981]" />
@@ -932,14 +1111,19 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
             {authMode === 'register' ? 'إنشاء حساب معلم مجاني' : 'تسجيل الدخول إلى مُعِين'}
           </h1>
           <p className="text-xs text-slate-500">
-            ابدأ فوراً على الخطة المجانية لإعداد امتحاناتك وتصحيحها بالذكاء الاصطناعي
+            {authMode === 'register'
+              ? 'أنشئ حسابك الشخصي لحفظ امتحاناتك وترويسة السنتر الخاصة بك'
+              : 'أدخل البريد الإلكتروني وكلمة المرور الخاصة بحسابك المسجّل'}
           </p>
         </div>
 
         <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
           <button
             type="button"
-            onClick={() => setAuthMode('register')}
+            onClick={() => {
+              setAuthMode('register');
+              setAuthError('');
+            }}
             className={`py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
               authMode === 'register' ? 'bg-white text-[#1E3A8A] shadow-2xs' : 'text-slate-600'
             }`}
@@ -948,7 +1132,10 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
           </button>
           <button
             type="button"
-            onClick={() => setAuthMode('login')}
+            onClick={() => {
+              setAuthMode('login');
+              setAuthError('');
+            }}
             className={`py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
               authMode === 'login' ? 'bg-white text-[#1E3A8A] shadow-2xs' : 'text-slate-600'
             }`}
@@ -956,6 +1143,13 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
             تسجيل الدخول
           </button>
         </div>
+
+        {authError && (
+          <div className="bg-rose-50 border border-rose-300 text-rose-900 rounded-xl p-3 text-xs font-extrabold flex items-start gap-2 leading-relaxed">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <span>{authError}</span>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {authMode === 'register' && (
@@ -1035,26 +1229,26 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
 }
 
 // ============================================================================
-// MODULE 1: HIGH-CONVERTING ARABIC LANDING PAGE & PRICING (EGP)
+// MODULE 1: FULL-WIDTH ARABIC LANDING PAGE & PRICING (EGP)
 // ============================================================================
 function LandingPageView({ onStart, onOpenGrading, onSelectPlan }) {
   return (
-    <div className="space-y-16 pb-12">
+    <div className="w-full space-y-16 pb-12">
       {/* Hero Section */}
-      <section className="relative overflow-hidden bg-gradient-to-b from-[#1E3A8A] via-[#1E3A8A] to-blue-950 text-white pt-14 pb-20">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
-          <div className="max-w-4xl mx-auto text-center space-y-6">
+      <section className="relative w-full overflow-hidden bg-gradient-to-b from-[#1E3A8A] via-[#1E3A8A] to-blue-950 text-white pt-14 pb-20">
+        <div className="w-full px-4 sm:px-8 lg:px-14 relative z-10">
+          <div className="max-w-5xl mx-auto text-center space-y-6">
             <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/10 border border-white/20 text-emerald-300 text-xs sm:text-sm font-bold">
               <Sparkles className="w-4 h-4" />
               <span>مصمم خصيصاً للمعلمين ومدرسي السناتر والدروس الخصوصية في مصر والوطن العربي</span>
             </div>
 
-            <h1 className="text-3xl sm:text-5xl lg:text-[52px] font-black leading-tight tracking-tight">
+            <h1 className="text-3xl sm:text-5xl lg:text-[54px] font-black leading-tight tracking-tight">
               ارفع الدرس ➔ اطبع الامتحان بلوجو السنتر{' '}
               <span className="text-[#10B981]">(نماذج أ، ب، ج)</span> ➔ صحح بالـ QR Code وصدّر شيت Excel
             </h1>
 
-            <p className="text-base sm:text-xl text-blue-100 max-w-2xl mx-auto leading-relaxed font-medium">
+            <p className="text-base sm:text-xl text-blue-100 max-w-3xl mx-auto leading-relaxed font-medium">
               وفّر ساعات من الكتابة والتنسيق والتصحيح اليدوي. منصة <strong className="text-white">مُعِين</strong> تحوّل مذكرتك أو كتاب المدرسة إلى امتحان احترافي منسّق للطباعة في ٣٠ ثانية فقط دون أي سؤال من خارج المنهج.
             </p>
 
@@ -1125,8 +1319,8 @@ function LandingPageView({ onStart, onOpenGrading, onSelectPlan }) {
         </div>
       </section>
 
-      {/* Pricing Section (Egyptian Market - EGP) */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      {/* Pricing Section */}
+      <section className="w-full px-4 sm:px-8 lg:px-14">
         <div className="text-center max-w-2xl mx-auto space-y-3 mb-12">
           <span className="text-xs font-extrabold uppercase tracking-wider px-3 py-1 rounded-full bg-blue-100 text-[#1E3A8A]">
             باقات مرنة تناسب كل معلم وسنتر
@@ -1231,7 +1425,7 @@ function LandingPageView({ onStart, onOpenGrading, onSelectPlan }) {
 }
 
 // ============================================================================
-// CHECKOUT MODAL (VODAFONE CASH / INSTAPAY + WHATSAPP ACTIVATION)
+// CHECKOUT MODAL
 // ============================================================================
 function CheckoutModal({ planInfo, authUser, teacherProfile, onClose }) {
   const [teacherEmail, setTeacherEmail] = useState(authUser?.email || 'teacher@mueen-edu.com');
@@ -1254,7 +1448,6 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onClose }) {
           </button>
         </div>
 
-        {/* Mandatory Free Plan Status Notice */}
         <div className="space-y-2">
           {planInfo.reason && (
             <div className="flex items-center gap-2.5 bg-blue-50 border border-blue-300 rounded-xl p-3 text-xs font-extrabold text-[#1E3A8A]">
@@ -1334,7 +1527,7 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onClose }) {
 }
 
 // ============================================================================
-// MODULE 2: ONE-TIME TEACHER BRANDING PROFILE (هوية المدرس)
+// MODULE 2: ONE-TIME TEACHER BRANDING PROFILE
 // ============================================================================
 function TeacherBrandingView({ profile, setProfile, onSave }) {
   const handleLogoUpload = (e) => {
@@ -1348,7 +1541,7 @@ function TeacherBrandingView({ profile, setProfile, onSave }) {
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+    <div className="w-full px-4 sm:px-8 lg:px-14 py-8 space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-black text-[#1E3A8A]">هوية المدرس وترويسة السنتر (مرة واحدة)</h1>
@@ -1428,7 +1621,6 @@ function TeacherBrandingView({ profile, setProfile, onSave }) {
             </div>
           </div>
 
-          {/* Logo Upload */}
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1.5">شعار المدرس أو لوجو السنتر (PNG / JPG)</label>
             <div className="flex items-center gap-4">
@@ -1450,7 +1642,6 @@ function TeacherBrandingView({ profile, setProfile, onSave }) {
             </div>
           </div>
 
-          {/* Header Style Selector */}
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-2">اختر تصميم ترويسة ورقة الامتحان:</label>
             <div className="grid grid-cols-3 gap-3">
@@ -1483,7 +1674,6 @@ function TeacherBrandingView({ profile, setProfile, onSave }) {
           </button>
         </div>
 
-        {/* Live Header Preview */}
         <div className="lg:col-span-5 space-y-3">
           <div className="text-xs font-extrabold text-slate-500">معاينة حية للترويسة كما ستظهر في ورقة الامتحان:</div>
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
@@ -1517,7 +1707,6 @@ function ExamHeaderRender({ profile, exam, modelLetter }) {
       }`}
     >
       <div className="flex items-center justify-between gap-3 border-b border-slate-300 pb-3">
-        {/* Right: Teacher & Center Info */}
         <div className="flex items-center gap-3">
           {profile.logoDataUrl ? (
             <img src={profile.logoDataUrl} alt="Logo" className="w-14 h-14 object-contain rounded-lg border border-slate-200 bg-white p-1" />
@@ -1538,7 +1727,6 @@ function ExamHeaderRender({ profile, exam, modelLetter }) {
           </div>
         </div>
 
-        {/* Left: Model Letter & QR Code */}
         <div className="flex items-center gap-2.5">
           <div className="text-center">
             <div className="px-3 py-1 rounded-lg bg-[#1E3A8A] text-white font-black text-sm">
@@ -1550,7 +1738,6 @@ function ExamHeaderRender({ profile, exam, modelLetter }) {
         </div>
       </div>
 
-      {/* Exam Title & Student Name/Code Blank Lines */}
       <div className="pt-3 space-y-2.5">
         <div className="text-center font-black text-sm sm:text-base text-slate-900">
           {exam.title} ({exam.gradeLevel})
@@ -1593,17 +1780,14 @@ function ExamGeneratorWizardView({
     'كمية التحرك الخطي (p) هي حاصل ضرب كتلة الجسم (m) في سرعته (v)، وتقاس بوحدة kg.m/s. ينص قانون نيوتن الثاني على أن القوة المحصلة المؤثرة على جسم تساوي المعدل الزمني للتغير في كمية تحركه (F = m.a).'
   );
 
-  // Step 2: 1-Click Presets & Custom Question Count
   const [preset, setPreset] = useState('monthly_exam');
   const [questionCount, setQuestionCount] = useState(10);
   const [questionCountNotice, setQuestionCountNotice] = useState('');
   const [customConfig, setCustomConfig] = useState({ totalQuestions: 10, mcqPct: 60, tfPct: 20, essayPct: 20, difficulty: 'متدرج' });
 
-  // Step 3: Anti-Cheating Variants (1, 2, or 3)
   const [variantsCount, setVariantsCount] = useState(plan === 'free' ? 1 : 3);
   const [isGenerating, setIsGenerating] = useState(false);
 
-  // Preview & Export States
   const [previewModel, setPreviewModel] = useState('أ');
   const [showAnswerKeyInPreview, setShowAnswerKeyInPreview] = useState(false);
   const [isExportingDocx, setIsExportingDocx] = useState(false);
@@ -1631,18 +1815,11 @@ function ExamGeneratorWizardView({
   };
 
   useEffect(() => {
-    if (plan === 'free' && variantsCount > 1) {
-      setVariantsCount(1);
-    }
-  }, [plan, variantsCount]);
-
-  useEffect(() => {
     if (!currentExam.variants[previewModel]) {
       setPreviewModel('أ');
     }
   }, [currentExam, previewModel]);
 
-  // Strict 15-Page PDF Verification using pure client-side PDF page counter
   const handleSourceFileUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1711,7 +1888,6 @@ function ExamGeneratorWizardView({
   };
 
   const handleDownloadWord = async (includeAnswerKey = false) => {
-    // Enforce Paid Plan restriction for .docx Word export
     if (plan === 'free') {
       const lockMsg = 'تحميل ملفات Word القابلة للتعديل بدون علامة مائية متاح في الباقة الشهرية وباقة الترم فقط.';
       showToast(lockMsg, 'error');
@@ -1722,7 +1898,6 @@ function ExamGeneratorWizardView({
     setIsExportingDocx(true);
     const activeVariant = currentExam.variants[previewModel] || currentExam.variants['أ'];
 
-    // Convert Data URL (PNG/JPG/SVG) to Uint8Array for docx ImageRun
     const dataUrlToUint8Array = (dataUrl) => {
       try {
         const base64 = dataUrl.split(',')[1];
@@ -1738,7 +1913,6 @@ function ExamGeneratorWizardView({
       }
     };
 
-    // Render deterministic QR code onto offscreen canvas and extract PNG Uint8Array
     const buildQrPngBytes = (qrValue, size = 110) => {
       try {
         const canvas = document.createElement('canvas');
@@ -1801,9 +1975,6 @@ function ExamGeneratorWizardView({
           WidthType, AlignmentType, BorderStyle, VerticalAlign, ImageRun
         } = window.docx;
 
-        // Strict BiDi TextRun builder:
-        // Splits mixed Arabic and isolated English/Math tokens (e.g., "50 kg", "200 N", "SI", "F = m.a")
-        // Sets rightToLeft: true for Arabic runs and rightToLeft: false for LTR Latin/Math runs.
         const buildBidiTextRuns = (rawText, styleOpts = {}) => {
           const text = String(rawText || '');
           const ltrSegmentRegex = /([A-Za-z][A-Za-z0-9²³./=*+\-^_()\s]*[A-Za-z0-9²³)]|[A-Za-z]{2,}|\b\d+(?:\.\d+)?\s*[A-Za-z²³./]+\b)/g;
@@ -1831,11 +2002,9 @@ function ExamGeneratorWizardView({
           right: noBorder,
         };
 
-        // Prepare Teacher Logo & QR ImageRuns
         const logoBytes = teacherProfile.logoDataUrl ? dataUrlToUint8Array(teacherProfile.logoDataUrl) : null;
         const qrBytes = buildQrPngBytes(`https://mueen.edu/grade/${currentExam.id}?m=${activeVariant.modelLetter}`, 108);
 
-        // Borderless RTL Header Table: [Right: Logo] | [Center: Teacher & Center Info] | [Left: Model & QR]
         const headerTable = new Table({
           width: { size: 100, type: WidthType.PERCENTAGE },
           visuallyRightToLeft: true,
@@ -1850,7 +2019,6 @@ function ExamGeneratorWizardView({
           rows: [
             new TableRow({
               children: [
-                // Cell 1 (Rightmost in RTL): Teacher Uploaded Logo
                 new TableCell({
                   width: { size: 18, type: WidthType.PERCENTAGE },
                   verticalAlign: VerticalAlign.CENTER,
@@ -1879,7 +2047,6 @@ function ExamGeneratorWizardView({
                     }),
                   ],
                 }),
-                // Cell 2 (Middle): Center Name, Teacher Name, Subject, Phone
                 new TableCell({
                   width: { size: 58, type: WidthType.PERCENTAGE },
                   verticalAlign: VerticalAlign.CENTER,
@@ -1926,7 +2093,6 @@ function ExamGeneratorWizardView({
                     }),
                   ],
                 }),
-                // Cell 3 (Leftmost in RTL): Model Badge & QR Code
                 new TableCell({
                   width: { size: 24, type: WidthType.PERCENTAGE },
                   verticalAlign: VerticalAlign.CENTER,
@@ -2263,8 +2429,7 @@ function ExamGeneratorWizardView({
   const activeVariant = currentExam.variants[previewModel] || currentExam.variants['أ'];
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      {/* Top Bar: Teacher Header Status & Sub-View Switcher */}
+    <div className="w-full px-4 sm:px-8 lg:px-14 py-8 space-y-6">
       <div className="bg-white rounded-2xl p-4 border border-slate-200 flex flex-wrap items-center justify-between gap-4 shadow-2xs">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#1E3A8A] flex items-center justify-center font-black">
@@ -2307,7 +2472,6 @@ function ExamGeneratorWizardView({
         </div>
       </div>
 
-      {/* Prominent Exam Preview Banner when switched to Preview Screen */}
       {activeSubView === 'preview' && (
         <div className="bg-emerald-50 border-2 border-[#10B981] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -2342,7 +2506,6 @@ function ExamGeneratorWizardView({
             </h2>
             <p className="text-xs text-blue-200 mt-1">أسئلة مستخرجة ١٠٠٪ من ملف الدرس المرفوع فقط</p>
 
-            {/* Stepper Tabs */}
             <div className="grid grid-cols-3 gap-2 mt-4">
               {[
                 { num: 1, title: '١. المصدر' },
@@ -2365,7 +2528,6 @@ function ExamGeneratorWizardView({
           </div>
 
           <div className="p-5 space-y-5">
-            {/* STEP 1: Source Material */}
             {step === 1 && (
               <div className="space-y-4">
                 <div>
@@ -2483,10 +2645,8 @@ function ExamGeneratorWizardView({
               </div>
             )}
 
-            {/* STEP 2: 1-Click Exam Presets + Custom Question Count */}
             {step === 2 && (
               <div className="space-y-3">
-                {/* Question Count Selector (5 - 60) */}
                 <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <label className="text-xs font-extrabold text-[#1E3A8A]">عدد أسئلة الامتحان (من 5 إلى 60):</label>
@@ -2503,7 +2663,6 @@ function ExamGeneratorWizardView({
                     </div>
                   </div>
 
-                  {/* Quick Preset Pills */}
                   <div className="grid grid-cols-4 gap-2">
                     {[10, 20, 30, 50].map((pillCount) => {
                       const isLockedPill = plan === 'free' && pillCount > 15;
@@ -2528,7 +2687,6 @@ function ExamGeneratorWizardView({
                     })}
                   </div>
 
-                  {/* Free Plan 15-Question Cap Upgrade Prompt */}
                   {plan === 'free' && (questionCountNotice || questionCount >= 15) && (
                     <div className="bg-amber-50 border border-amber-300 rounded-xl p-2.5 text-[11px] font-bold text-amber-950 flex flex-col gap-2">
                       <div className="flex items-start gap-1.5 leading-relaxed">
@@ -2620,7 +2778,6 @@ function ExamGeneratorWizardView({
               </div>
             )}
 
-            {/* STEP 3: Anti-Cheating Variants */}
             {step === 3 && (
               <div className="space-y-4">
                 <div className="text-xs font-bold text-slate-700">عدد نماذج منع الغش المطلوب توليدها:</div>
@@ -2697,12 +2854,8 @@ function ExamGeneratorWizardView({
         </div>
 
         {/* RIGHT COLUMN (7 cols): Print-Ready Exam Paper Preview & .DOCX Export */}
-        <div className={`lg:col-span-7 space-y-4 ${
-          activeSubView === 'preview' ? 'lg:col-span-7 block' : 'block'
-        }`}>
-          {/* Action Toolbar */}
+        <div className="lg:col-span-7 space-y-4">
           <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-3">
-            {/* Variant Switcher Tabs */}
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-bold text-slate-500 ml-1">معاينة:</span>
               {Object.keys(currentExam.variants).map((letter) => (
@@ -2720,7 +2873,6 @@ function ExamGeneratorWizardView({
               ))}
             </div>
 
-            {/* Export & Grading Controls */}
             <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={() => setShowAnswerKeyInPreview(!showAnswerKeyInPreview)}
@@ -2779,7 +2931,6 @@ function ExamGeneratorWizardView({
             </div>
           </div>
 
-          {/* Printable A4 Sheet Preview */}
           <div
             id="printable-exam-sheet"
             className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-300 shadow-md space-y-6"
@@ -2790,7 +2941,6 @@ function ExamGeneratorWizardView({
               modelLetter={activeVariant.modelLetter}
             />
 
-            {/* Section 1: Objective Questions */}
             <div className="space-y-4">
               <div className="flex items-center justify-between bg-slate-100 px-4 py-2 rounded-xl border-r-4 border-[#1E3A8A]">
                 <h3 className="font-black text-sm text-[#1E3A8A]">
@@ -2845,7 +2995,6 @@ function ExamGeneratorWizardView({
               </div>
             </div>
 
-            {/* Section 2: Essay Questions */}
             {activeVariant.essayQuestions.length > 0 && (
               <div className="space-y-4 pt-2">
                 <div className="flex items-center justify-between bg-slate-100 px-4 py-2 rounded-xl border-r-4 border-[#10B981]">
@@ -2886,7 +3035,6 @@ function ExamGeneratorWizardView({
               </div>
             )}
 
-            {/* Free Plan Watermark Footer */}
             {plan === 'free' && (
               <div className="text-center text-[11px] text-slate-400 font-bold pt-4 border-t border-slate-200">
                 تم الإعداد بواسطة منصة مُعِين - Mu'een AI
@@ -2900,13 +3048,13 @@ function ExamGeneratorWizardView({
 }
 
 // ============================================================================
-// MODULE 5A: HYBRID GRADING SYSTEM (ASSISTANT SPEED-ENTRY + STUDENT QR MODE)
+// MODULE 5A: HYBRID GRADING SYSTEM
 // ============================================================================
 function HybridGradingView({
   exam, exams, setSelectedExamId, onToggleLock, onSubmitGrade,
   gradedCount, plan, onViewResults, showToast
 }) {
-  const [gradingMode, setGradingMode] = useState('assistant'); // 'assistant' | 'student'
+  const [gradingMode, setGradingMode] = useState('assistant');
   const [selectedModel, setSelectedModel] = useState('أ');
   const [studentName, setStudentName] = useState('');
   const [studentCode, setStudentCode] = useState('');
@@ -2918,7 +3066,6 @@ function HybridGradingView({
   const variant = exam.variants[selectedModel] || exam.variants['أ'];
   const deviceLockKey = `mueen_submitted_${exam.id}`;
 
-  // Keyboard shortcuts (1, 2, 3, 4) for 10-second Assistant Speed-Entry
   useEffect(() => {
     if (gradingMode !== 'assistant') return;
     const handleKeyDown = (e) => {
@@ -2983,8 +3130,7 @@ function HybridGradingView({
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      {/* Header & Exam Selector */}
+    <div className="w-full px-4 sm:px-8 lg:px-14 py-8 space-y-6">
       <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
@@ -3019,7 +3165,6 @@ function HybridGradingView({
         </div>
       </div>
 
-      {/* Mode Switcher + Teacher Lock PIN Control */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
         <div className="md:col-span-7 bg-white p-2 rounded-2xl border border-slate-200 grid grid-cols-2 gap-2">
           <button
@@ -3049,7 +3194,6 @@ function HybridGradingView({
           </button>
         </div>
 
-        {/* Teacher Lock Toggle with 4-digit PIN */}
         <div className="md:col-span-5 bg-white p-3 rounded-2xl border border-slate-200 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold text-slate-600">PIN:</span>
@@ -3075,7 +3219,6 @@ function HybridGradingView({
         </div>
       </div>
 
-      {/* Free Tier Cap Indicator */}
       {plan === 'free' && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 text-xs font-bold text-amber-900 flex items-center justify-between">
           <span>استهلاك التصحيح في الخطة المجانية: {gradedCount} / 15 طالب</span>
@@ -3083,7 +3226,6 @@ function HybridGradingView({
         </div>
       )}
 
-      {/* Student Receipt Screen after QR Submission */}
       {gradingMode === 'student' && studentSubmittedReceipt ? (
         <div className="bg-white rounded-3xl p-8 border-2 border-[#10B981] text-center space-y-4 max-w-lg mx-auto shadow-lg">
           <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
@@ -3111,7 +3253,6 @@ function HybridGradingView({
         </div>
       ) : (
         <form onSubmit={handleGradeSubmit} className="bg-white rounded-2xl p-6 border border-slate-200 shadow-2xs space-y-6">
-          {/* Student Metadata + Model Selector */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">اسم الطالب *</label>
@@ -3164,7 +3305,6 @@ function HybridGradingView({
             </div>
           )}
 
-          {/* Bubble Sheet / Questions Entry */}
           <div className="space-y-3">
             {variant.objectiveQuestions.map((q) => {
               const optLabels = ['أ', 'ب', 'ج', 'د'];
@@ -3236,8 +3376,7 @@ function ResultsExcelDashboardView({
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      {/* Top Header & Actions */}
+    <div className="w-full px-4 sm:px-8 lg:px-14 py-8 space-y-6">
       <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-black text-[#1E3A8A]">كشف الدرجات وتحليل مستوى الطلاب</h1>
@@ -3275,7 +3414,6 @@ function ResultsExcelDashboardView({
         </div>
       </div>
 
-      {/* Gradebook Table */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-x-auto">
         <table className="w-full text-right border-collapse">
           <thead>
