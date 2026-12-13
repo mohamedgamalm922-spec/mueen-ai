@@ -5,7 +5,7 @@ import {
   Lock, Send, ChevronLeft, ArrowRight, KeyRound,
   Plus, RefreshCw, AlertCircle, Check, X,
   GraduationCap, LayoutTemplate, FileSpreadsheet, Zap,
-  LogIn, LogOut, UserPlus, Menu
+  LogIn, LogOut, UserPlus, Menu, Copy, Shield, MessageSquarePlus, Trophy
 } from 'lucide-react';
 import { MuEenBackendService } from './ai';
 
@@ -70,10 +70,13 @@ function useExternalScripts() {
             visibility: hidden !important;
           }
           #printable-exam-sheet,
-          #printable-exam-sheet * {
+          #printable-exam-sheet *,
+          #printable-certificate-sheet,
+          #printable-certificate-sheet * {
             visibility: visible !important;
           }
-          #printable-exam-sheet {
+          #printable-exam-sheet,
+          #printable-certificate-sheet {
             position: absolute !important;
             inset: 0 !important;
             width: 100% !important;
@@ -143,7 +146,79 @@ async function countPdfPagesInBrowser(file) {
 }
 
 // ============================================================================
-// 2. CRISP SVG QR CODE GENERATOR
+// 2. PLAN LIMITS & SINGLE-USE EMAIL-BOUND ACTIVATION CODE ENGINE
+// ============================================================================
+const PLAN_LIMITS = {
+  free: { maxExams: 2, label: 'التجربة المجانية', shortBadge: 'مجاني' },
+  monthly: { maxExams: 35, label: 'الباقة الشهرية Pro', shortBadge: 'Pro شهري' },
+  term: { maxExams: 150, label: 'باقة الترم (٤ شهور)', shortBadge: 'Pro ترم' }
+};
+
+const SECRET_SIGN_SALT = 'MUEEN_EG_2026_01068309704_SECURE';
+const OWNER_ADMIN_PIN = '01068309704';
+
+function computeSignatureHash(str) {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36).toUpperCase();
+}
+
+function generateSingleUseActivationCode(subscriberEmail, planType) {
+  const cleanEmail = String(subscriberEmail || '').trim().toLowerCase();
+  const planCode = planType === 'term' ? 'TRM' : 'PRO';
+  const days = planType === 'term' ? 120 : 30;
+  const nonce = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
+  const rawPayload = `${planCode}|${days}|${nonce}|${cleanEmail}`;
+  const sig = computeSignatureHash(`${rawPayload}|${SECRET_SIGN_SALT}`).slice(0, 8);
+  return `MN-${planCode}-${days}-${nonce}-${sig}`;
+}
+
+function verifySingleUseActivationCode(rawCode, currentTeacherEmail) {
+  const cleanCode = String(rawCode || '').trim().toUpperCase();
+  const parts = cleanCode.split('-');
+  if (parts.length !== 5 || parts[0] !== 'MN') {
+    return { valid: false, error: 'صيغة كود التفعيل غير صحيحة. تأكد من نسخ الكود بالكامل كما وصلك على واتساب.' };
+  }
+
+  const [, planCode, daysStr, nonce, providedSig] = parts;
+  const days = parseInt(daysStr, 10);
+  if (!['PRO', 'TRM'].includes(planCode) || Number.isNaN(days) || !nonce || !providedSig) {
+    return { valid: false, error: 'كود التفعيل غير صالح.' };
+  }
+
+  const cleanEmail = String(currentTeacherEmail || '').trim().toLowerCase();
+  const expectedSig = computeSignatureHash(`${planCode}|${days}|${nonce}|${cleanEmail}|${SECRET_SIGN_SALT}`).slice(0, 8);
+
+  if (providedSig !== expectedSig) {
+    return {
+      valid: false,
+      error: 'هذا الكود غير مخصص لهذا البريد الإلكتروني! تأكد من تسجيل الدخول بنفس الإيميل الذي أرسلته على واتساب.'
+    };
+  }
+
+  const plan = planCode === 'TRM' ? 'term' : 'monthly';
+  const label = plan === 'term' ? 'باقة الترم ٤ شهور (١٥٠ امتحان)' : 'الباقة الشهرية Pro (٣٥ امتحان)';
+  const expiresAt = Date.now() + days * 24 * 60 * 60 * 1000;
+
+  return {
+    valid: true,
+    nonce,
+    plan,
+    days,
+    label,
+    expiresAt
+  };
+}
+
+// ============================================================================
+// 3. CRISP SVG QR CODE GENERATOR
 // ============================================================================
 function ExamQrCode({ value, size = 84 }) {
   const matrix = useMemo(() => {
@@ -212,19 +287,16 @@ function ExamQrCode({ value, size = 84 }) {
 }
 
 // ============================================================================
-// 3. MAIN APPLICATION COMPONENT & SUBSCRIPTION ACTIVATION CODES
+// 4. MAIN APPLICATION COMPONENT
 // ============================================================================
 const STORAGE_KEYS = {
-  AUTH_USER: 'mueen_auth_teacher_v3',
-  REGISTERED_USERS: 'mueen_registered_teachers_v3',
-  BRANDING: 'mueen_teacher_branding_v3',
-  EXAM_USAGE: 'mueen_exam_usage_counts_v3'
-};
-
-// Activation codes you can send to subscribers on WhatsApp after Vodafone Cash payment
-const ACTIVATION_CODES = {
-  'MUEEN-PRO-200': { plan: 'monthly', label: 'الباقة الشهرية Pro (٣٥ امتحان)' },
-  'MUEEN-TERM-600': { plan: 'term', label: 'باقة الترم ٤ شهور (١٥٠ امتحان)' }
+  AUTH_USER: 'mueen_auth_teacher_v4',
+  REGISTERED_USERS: 'mueen_registered_teachers_v4',
+  BRANDING: 'mueen_teacher_branding_v4',
+  EXAM_USAGE: 'mueen_exam_usage_counts_v4',
+  REDEEMED_NONCES: 'mueen_redeemed_code_nonces_v4',
+  SAVED_EXAMS: 'mueen_saved_exams_v4',
+  SAVED_SUBMISSIONS: 'mueen_saved_submissions_v4'
 };
 
 export default function App() {
@@ -233,7 +305,14 @@ export default function App() {
   const [authUser, setAuthUser] = useState(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.AUTH_USER);
-      return saved ? JSON.parse(saved) : null;
+      if (!saved) return null;
+      const parsed = JSON.parse(saved);
+      if (parsed.plan !== 'free' && parsed.planExpiresAt && Date.now() > parsed.planExpiresAt) {
+        const expiredUser = { ...parsed, plan: 'free', planExpiresAt: null };
+        localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(expiredUser));
+        return expiredUser;
+      }
+      return parsed;
     } catch {
       return null;
     }
@@ -243,25 +322,32 @@ export default function App() {
   const [navHistory, setNavHistory] = useState([]);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
+  const [adminTapCount, setAdminTapCount] = useState(0);
+  const [showAdminModal, setShowAdminModal] = useState(false);
+
   const [toast, setToast] = useState(null);
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
-    setTimeout(() => setToast(null), 4500);
+    setTimeout(() => setToast(null), 5000);
   };
 
   const [plan, setPlan] = useState(() => authUser?.plan || 'free');
   const [checkoutPlan, setCheckoutPlan] = useState(null);
 
-  // Sync plan with logged-in user
   useEffect(() => {
-    if (authUser?.plan) {
-      setPlan(authUser.plan);
+    if (authUser) {
+      if (authUser.plan !== 'free' && authUser.planExpiresAt && Date.now() > authUser.planExpiresAt) {
+        setPlan('free');
+        showToast('انتهت مدة اشتراكك. تم تحويل الحساب للباقة المجانية، يرجى التجديد للمتابعة.', 'error');
+      } else {
+        setPlan(authUser.plan || 'free');
+      }
     } else {
       setPlan('free');
     }
   }, [authUser]);
 
-  // Persistent exam usage counter per teacher email (enforces strict 2-exam free limit)
+  // Usage counter per user email (reset upon new paid subscription activation)
   const [usageMap, setUsageMap] = useState(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEYS.EXAM_USAGE);
@@ -276,6 +362,9 @@ export default function App() {
     return usageMap[authUser.email] || 0;
   }, [usageMap, authUser]);
 
+  const currentPlanMaxExams = PLAN_LIMITS[plan]?.maxExams || 2;
+  const remainingExamsCount = Math.max(0, currentPlanMaxExams - userExamsCreatedCount);
+
   const incrementUserExamCount = () => {
     if (!authUser?.email) return;
     setUsageMap(prev => {
@@ -288,31 +377,61 @@ export default function App() {
   };
 
   const handleActivatePlanByCode = (rawCode) => {
-    const cleanCode = String(rawCode || '').trim().toUpperCase();
-    const matchedPlan = ACTIVATION_CODES[cleanCode];
-    if (!matchedPlan) {
-      showToast('كود التفعيل غير صحيح. تأكد من الكود المرسل إليك عبر واتساب.', 'error');
+    if (!authUser?.email) {
+      showToast('يرجى تسجيل الدخول إلى حسابك أولاً قبل إدخال كود التفعيل.', 'error');
       return false;
     }
 
-    setPlan(matchedPlan.plan);
-
-    if (authUser) {
-      const updatedUser = { ...authUser, plan: matchedPlan.plan };
-      setAuthUser(updatedUser);
-      try {
-        localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(updatedUser));
-        const rawList = localStorage.getItem(STORAGE_KEYS.REGISTERED_USERS);
-        const list = rawList ? JSON.parse(rawList) : [];
-        const updatedList = list.map(u =>
-          u.email === authUser.email ? { ...u, plan: matchedPlan.plan } : u
-        );
-        localStorage.setItem(STORAGE_KEYS.REGISTERED_USERS, JSON.stringify(updatedList));
-      } catch {}
+    const result = verifySingleUseActivationCode(rawCode, authUser.email);
+    if (!result.valid) {
+      showToast(result.error, 'error');
+      return false;
     }
 
+    let redeemedList = [];
+    try {
+      const rawRedeemed = localStorage.getItem(STORAGE_KEYS.REDEEMED_NONCES);
+      redeemedList = rawRedeemed ? JSON.parse(rawRedeemed) : [];
+    } catch {}
+
+    if (redeemedList.includes(result.nonce)) {
+      showToast('هذا الكود تم استخدامه مسبقاً! كل كود تفعيل صالح للاستخدام مرة واحدة فقط.', 'error');
+      return false;
+    }
+
+    try {
+      localStorage.setItem(STORAGE_KEYS.REDEEMED_NONCES, JSON.stringify([...redeemedList, result.nonce]));
+    } catch {}
+
+    // Reset exam usage counter for the new paid period (35 for monthly, 150 for term)
+    setUsageMap(prev => {
+      const next = { ...prev, [authUser.email]: 0 };
+      try {
+        localStorage.setItem(STORAGE_KEYS.EXAM_USAGE, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+
+    setPlan(result.plan);
+    const updatedUser = {
+      ...authUser,
+      plan: result.plan,
+      planExpiresAt: result.expiresAt
+    };
+    setAuthUser(updatedUser);
+
+    try {
+      localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(updatedUser));
+      const rawList = localStorage.getItem(STORAGE_KEYS.REGISTERED_USERS);
+      const list = rawList ? JSON.parse(rawList) : [];
+      const updatedList = list.map(u =>
+        u.email === authUser.email ? { ...u, plan: result.plan, planExpiresAt: result.expiresAt } : u
+      );
+      localStorage.setItem(STORAGE_KEYS.REGISTERED_USERS, JSON.stringify(updatedList));
+    } catch {}
+
     setCheckoutPlan(null);
-    showToast(`تم تفعيل اشتراكك بنجاح: ${matchedPlan.label}!`);
+    showToast(`تم تفعيل اشتراكك بنجاح: ${result.label} لمدة ${result.days} يوماً!`);
     return true;
   };
 
@@ -343,7 +462,6 @@ export default function App() {
     });
   };
 
-  // Navigation with History Stack for Back Arrow Button
   const navigateTo = (targetTab, isProtected = false) => {
     setIsDrawerOpen(false);
     if (isProtected && !authUser) {
@@ -369,7 +487,6 @@ export default function App() {
     }
   };
 
-  // Redirect directly to LANDING PAGE after login or registration
   const handleAuthSuccess = (userObj) => {
     setAuthUser(userObj);
     try {
@@ -398,7 +515,33 @@ export default function App() {
     showToast('تم تسجيل الخروج بنجاح.');
   };
 
-  const [exams, setExams] = useState([]);
+  // PERSISTENT EXAMS IN LOCALSTORAGE (PER TEACHER EMAIL)
+  const [allExamsMap, setAllExamsMap] = useState(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.SAVED_EXAMS);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const exams = useMemo(() => {
+    if (!authUser?.email) return [];
+    return allExamsMap[authUser.email] || [];
+  }, [allExamsMap, authUser]);
+
+  const addExamForCurrentUser = (newExam) => {
+    if (!authUser?.email) return;
+    setAllExamsMap(prev => {
+      const userList = prev[authUser.email] || [];
+      const next = { ...prev, [authUser.email]: [newExam, ...userList] };
+      try {
+        localStorage.setItem(STORAGE_KEYS.SAVED_EXAMS, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
   const [selectedExamId, setSelectedExamId] = useState(null);
 
   const currentExam = useMemo(
@@ -406,26 +549,57 @@ export default function App() {
     [exams, selectedExamId]
   );
 
-  const [submissions, setSubmissions] = useState([]);
+  // PERSISTENT SUBMISSIONS IN LOCALSTORAGE (PER TEACHER EMAIL)
+  const [allSubmissionsMap, setAllSubmissionsMap] = useState(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.SAVED_SUBMISSIONS);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const submissions = useMemo(() => {
+    if (!authUser?.email) return [];
+    return allSubmissionsMap[authUser.email] || [];
+  }, [allSubmissionsMap, authUser]);
+
   const examSubmissions = useMemo(
     () => (currentExam ? submissions.filter(s => s.examId === currentExam.id) : []),
     [submissions, currentExam]
   );
 
   const handleAddSubmission = (newSub) => {
+    if (!authUser?.email) return false;
     if (plan === 'free' && examSubmissions.length >= 15) {
       showToast('وصلت للحد الأقصى للتصحيح في الباقة المجانية (١٥ طالب). قم بالترقية للتصحيح غير المحدود!', 'error');
       setCheckoutPlan({ name: 'الباقة الشهرية Pro', price: '200 جنيه / شهر' });
       return false;
     }
-    setSubmissions(prev => [newSub, ...prev]);
+    setAllSubmissionsMap(prev => {
+      const userSubs = prev[authUser.email] || [];
+      const next = { ...prev, [authUser.email]: [newSub, ...userSubs] };
+      try {
+        localStorage.setItem(STORAGE_KEYS.SAVED_SUBMISSIONS, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
     return true;
   };
 
   const handleUpdateEssayScore = (subId, newEssayScore) => {
-    setSubmissions(prev =>
-      prev.map(s => (s.id === subId ? { ...s, essayScore: newEssayScore } : s))
-    );
+    if (!authUser?.email) return;
+    setAllSubmissionsMap(prev => {
+      const userSubs = prev[authUser.email] || [];
+      const updatedUserSubs = userSubs.map(s =>
+        s.id === subId ? { ...s, essayScore: newEssayScore } : s
+      );
+      const next = { ...prev, [authUser.email]: updatedUserSubs };
+      try {
+        localStorage.setItem(STORAGE_KEYS.SAVED_SUBMISSIONS, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
   };
 
   const handleExportExcel = () => {
@@ -475,10 +649,21 @@ export default function App() {
     { id: 'preview', label: 'معاينة وطباعة الامتحان', desc: 'طباعة وتصدير Word و PDF', icon: Printer, protected: true },
     { id: 'branding', label: 'هوية المدرس', desc: 'بيانات المعلم واللوجو وتصميم الورقة', icon: LayoutTemplate, protected: true },
     { id: 'grading', label: 'التصحيح الذكي', desc: 'رصد درجات الطلاب بالسرعة الفائقة', icon: QrCode, protected: true },
-    { id: 'results', label: 'كشف الدرجات و Excel', desc: 'التقارير ورسائل ولي الأمر', icon: FileSpreadsheet, protected: true }
+    { id: 'results', label: 'كشف الدرجات و Excel', desc: 'التقارير والشهادات ورسائل ولي الأمر', icon: FileSpreadsheet, protected: true }
   ];
 
   const activeNavObj = navItems.find(n => n.id === activeTab);
+
+  const handleSecretAdminTap = (e) => {
+    e.stopPropagation();
+    const next = adminTapCount + 1;
+    if (next >= 5) {
+      setAdminTapCount(0);
+      setShowAdminModal(true);
+    } else {
+      setAdminTapCount(next);
+    }
+  };
 
   return (
     <div
@@ -504,11 +689,10 @@ export default function App() {
         </div>
       )}
 
-      {/* Sleek Full-Width Header with 3-Bar Hamburger Menu & Direct Back Button */}
+      {/* Sleek Full-Width Header */}
       <header className="sticky top-0 z-40 w-full bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-2xs">
         <div className="w-full px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 sm:gap-3">
-            {/* 3-Bar Menu Button */}
             <button
               onClick={() => setIsDrawerOpen(true)}
               aria-label="فتح القائمة الرئيسية"
@@ -517,7 +701,6 @@ export default function App() {
               <Menu className="w-6 h-6" />
             </button>
 
-            {/* Direct Back Button whenever inside any sub-page */}
             {activeTab !== 'landing' && (
               <button
                 onClick={handleGoBack}
@@ -529,27 +712,36 @@ export default function App() {
               </button>
             )}
 
-            {/* Brand Logo */}
-            <button
-              onClick={() => navigateTo('landing', false)}
-              className="flex items-center gap-2.5 text-right focus:outline-none group cursor-pointer"
-            >
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#1E3A8A] to-blue-700 flex items-center justify-center text-white shadow-md group-hover:scale-105 transition-transform shrink-0">
+            <div className="flex items-center gap-2.5 text-right">
+              <button
+                onClick={() => navigateTo('landing', false)}
+                className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#1E3A8A] to-blue-700 flex items-center justify-center text-white shadow-md hover:scale-105 transition-transform shrink-0 cursor-pointer"
+              >
                 <Sparkles className="w-5 h-5 text-[#10B981]" />
-              </div>
+              </button>
               <div>
                 <div className="flex items-center gap-1.5">
-                  <span className="text-xl font-black text-[#1E3A8A] tracking-tight">مُعِين</span>
-                  <span className="text-xs font-extrabold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">AI</span>
+                  <button
+                    onClick={() => navigateTo('landing', false)}
+                    className="text-xl font-black text-[#1E3A8A] tracking-tight cursor-pointer"
+                  >
+                    مُعِين
+                  </button>
+                  <span
+                    onClick={handleSecretAdminTap}
+                    title="منصة مُعِين الذكية"
+                    className="text-xs font-extrabold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 select-none cursor-pointer"
+                  >
+                    AI
+                  </span>
                 </div>
                 <p className="text-[11px] text-slate-500 font-medium hidden sm:block">
                   {activeNavObj ? activeNavObj.label : 'مساعد المعلم الذكي للامتحانات والتصحيح'}
                 </p>
               </div>
-            </button>
+            </div>
           </div>
 
-          {/* Left Side: Account Badge & Auth / Activation Button */}
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             {authUser ? (
               <>
@@ -565,10 +757,10 @@ export default function App() {
                     className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full cursor-pointer ${
                       plan === 'free'
                         ? 'bg-amber-100 text-amber-900 hover:bg-amber-200'
-                        : 'bg-emerald-100 text-emerald-900'
+                        : 'bg-emerald-100 text-emerald-900 hover:bg-emerald-200'
                     }`}
                   >
-                    {plan === 'free' ? `مجاني (${Math.max(0, 2 - userExamsCreatedCount)}/2 متبقي)` : 'مشترك Pro'}
+                    {PLAN_LIMITS[plan]?.shortBadge} ({remainingExamsCount}/{currentPlanMaxExams} متبقي)
                   </button>
                 </div>
                 <button
@@ -592,7 +784,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* Slide-Over Side Navigation Drawer (Triggered by 3-Bar Menu) */}
+      {/* Slide-Over Side Navigation Drawer */}
       {isDrawerOpen && (
         <div className="fixed inset-0 z-50 flex">
           <div
@@ -627,25 +819,23 @@ export default function App() {
                     <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
                       plan === 'free' ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-900'
                     }`}>
-                      {plan === 'free' ? 'مجاني' : 'Pro'}
+                      {PLAN_LIMITS[plan]?.shortBadge} ({remainingExamsCount}/{currentPlanMaxExams})
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-500 truncate" dir="ltr">{authUser.email}</div>
                   <div className="text-[11px] font-bold text-slate-700">
                     المادة: {teacherProfile.subject || authUser.subject || 'غير محددة'}
                   </div>
-                  {plan === 'free' && (
-                    <button
-                      onClick={() => {
-                        setIsDrawerOpen(false);
-                        setCheckoutPlan({ name: 'الباقة الشهرية Pro', price: '200 جنيه / شهر' });
-                      }}
-                      className="w-full mt-1 py-1.5 px-3 rounded-lg bg-[#10B981] text-slate-950 font-black text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <KeyRound className="w-3.5 h-3.5" />
-                      <span>ترقية الباقة أو إدخال كود التفعيل</span>
-                    </button>
-                  )}
+                  <button
+                    onClick={() => {
+                      setIsDrawerOpen(false);
+                      setCheckoutPlan({ name: 'الباقة الشهرية Pro', price: '200 جنيه / شهر' });
+                    }}
+                    className="w-full mt-1 py-1.5 px-3 rounded-lg bg-[#10B981] text-slate-950 font-black text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>{plan === 'free' ? 'ترقية الباقة أو إدخال كود التفعيل' : 'تجديد الباقة / إدخال كود'}</span>
+                  </button>
                 </div>
               ) : (
                 <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
@@ -709,7 +899,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Content Area — Full Screen Width */}
+      {/* Main Content Area */}
       <main className="flex-1 w-full">
         {activeTab === 'landing' && (
           <LandingPageView
@@ -750,7 +940,7 @@ export default function App() {
             onOpenBranding={() => navigateTo('branding', true)}
             onExamCreated={(newExam) => {
               incrementUserExamCount();
-              setExams(prev => [newExam, ...prev]);
+              addExamForCurrentUser(newExam);
               setSelectedExamId(newExam.id);
               setNavHistory(prev => [...prev, 'generator']);
               setActiveTab('preview');
@@ -804,6 +994,7 @@ export default function App() {
 
         {activeTab === 'results' && authUser && (
           <ResultsExcelDashboardView
+            plan={plan}
             exam={currentExam}
             exams={exams}
             setSelectedExamId={setSelectedExamId}
@@ -813,11 +1004,18 @@ export default function App() {
             teacherProfile={teacherProfile}
             onGoToGrading={() => navigateTo('grading', true)}
             onGoToGenerator={() => navigateTo('generator', true)}
+            onUpgradeRequest={(customReason) =>
+              setCheckoutPlan({
+                name: 'الباقة الشهرية Pro',
+                price: '200 جنيه / شهر',
+                reason: typeof customReason === 'string' ? customReason : ''
+              })
+            }
           />
         )}
       </main>
 
-      {/* Checkout & Activation Modal (Vodafone Cash Only - 01068309704 + Activation Code) */}
+      {/* Checkout & Single-Use Activation Modal */}
       {checkoutPlan && (
         <CheckoutModal
           planInfo={checkoutPlan}
@@ -825,6 +1023,14 @@ export default function App() {
           teacherProfile={teacherProfile}
           onActivateCode={handleActivatePlanByCode}
           onClose={() => setCheckoutPlan(null)}
+        />
+      )}
+
+      {/* Owner Secret Admin Modal for Generating Single-Use Subscriber Codes */}
+      {showAdminModal && (
+        <OwnerCodeGeneratorModal
+          onClose={() => setShowAdminModal(false)}
+          showToast={showToast}
         />
       )}
 
@@ -846,7 +1052,149 @@ export default function App() {
 }
 
 // ============================================================================
-// STRICT TEACHER AUTHENTICATION VIEW (REDIRECTS TO LANDING PAGE ON SUCCESS)
+// OWNER ADMIN MODAL (GENERATE SINGLE-USE EMAIL-BOUND CODES)
+// ============================================================================
+function OwnerCodeGeneratorModal({ onClose, showToast }) {
+  const [pinInput, setPinInput] = useState('');
+  const [isUnlocked, setIsUnlocked] = useState(false);
+  const [subscriberEmail, setSubscriberEmail] = useState('');
+  const [selectedTier, setSelectedTier] = useState('monthly');
+  const [generatedCode, setGeneratedCode] = useState('');
+
+  const handleUnlock = (e) => {
+    e.preventDefault();
+    if (pinInput.trim() === OWNER_ADMIN_PIN) {
+      setIsUnlocked(true);
+    } else {
+      showToast('رمز الإدارة غير صحيح', 'error');
+    }
+  };
+
+  const handleCreateCode = (e) => {
+    e.preventDefault();
+    if (!subscriberEmail.trim()) {
+      showToast('أدخل البريد الإلكتروني للمشترك أولاً', 'error');
+      return;
+    }
+    const code = generateSingleUseActivationCode(subscriberEmail, selectedTier);
+    setGeneratedCode(code);
+    showToast('تم توليد كود تفعيل لمرة واحدة مخصص لهذا المشترك!');
+  };
+
+  const copyCode = () => {
+    if (!generatedCode) return;
+    navigator.clipboard?.writeText(generatedCode);
+    showToast('تم نسخ كود التفعيل! يمكنك إرساله للمشترك على واتساب الآن.');
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-5">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2">
+            <Shield className="w-5 h-5 text-[#1E3A8A]" />
+            <h3 className="font-black text-base text-[#1E3A8A]">لوحة الإدارة — توليد كود تفعيل لمرة واحدة</h3>
+          </div>
+          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {!isUnlocked ? (
+          <form onSubmit={handleUnlock} className="space-y-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">أدخل رمز المالك السري:</label>
+              <input
+                type="password"
+                dir="ltr"
+                value={pinInput}
+                onChange={(e) => setPinInput(e.target.value)}
+                placeholder="•••••••••••"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold text-left focus:border-[#1E3A8A] focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              className="w-full py-3 rounded-xl bg-[#1E3A8A] text-white font-black text-xs cursor-pointer"
+            >
+              دخول لوحة توليد الأكواد
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleCreateCode} className="space-y-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">البريد الإلكتروني للمشترك (كما أرسله على واتساب):</label>
+              <input
+                type="email"
+                required
+                dir="ltr"
+                value={subscriberEmail}
+                onChange={(e) => setSubscriberEmail(e.target.value)}
+                placeholder="teacher@example.com"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold text-left focus:border-[#1E3A8A] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">نوع الباقة المدفوعة:</label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedTier('monthly')}
+                  className={`py-2.5 rounded-xl text-xs font-black border-2 cursor-pointer ${
+                    selectedTier === 'monthly' ? 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A]' : 'border-slate-200 text-slate-600'
+                  }`}
+                >
+                  شهر (30 يوم - 35 امتحان)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedTier('term')}
+                  className={`py-2.5 rounded-xl text-xs font-black border-2 cursor-pointer ${
+                    selectedTier === 'term' ? 'border-[#10B981] bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-600'
+                  }`}
+                >
+                  ترم (120 يوم - 150 امتحان)
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full py-3 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-xs cursor-pointer"
+            >
+              توليد كود فريد لمرة واحدة
+            </button>
+
+            {generatedCode && (
+              <div className="bg-slate-900 text-white rounded-xl p-4 space-y-2.5">
+                <div className="text-[11px] text-emerald-400 font-bold">
+                  كود حصري لهذا الإيميل فقط (يُستخدم مرة واحدة وينتهي تلقائياً):
+                </div>
+                <div className="flex items-center justify-between gap-2 bg-slate-800 px-3 py-2 rounded-lg">
+                  <span dir="ltr" className="font-mono text-xs font-black text-white select-all truncate">
+                    {generatedCode}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={copyCode}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#10B981] text-slate-950 font-black text-xs flex items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>نسخ</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// STRICT TEACHER AUTHENTICATION VIEW
 // ============================================================================
 function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
   const [authMode, setAuthMode] = useState('register');
@@ -916,6 +1264,7 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
         name: name.trim(),
         subject: subject.trim(),
         plan: 'free',
+        planExpiresAt: null,
         createdAt: new Date().toISOString()
       };
 
@@ -1077,6 +1426,9 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
 // MODULE 1: FULL-WIDTH ARABIC LANDING PAGE & PRICING (EGP)
 // ============================================================================
 function LandingPageView({ authUser, plan, userExamsCreatedCount, onStart, onOpenGrading, onSelectPlan }) {
+  const maxExams = PLAN_LIMITS[plan]?.maxExams || 2;
+  const remaining = Math.max(0, maxExams - userExamsCreatedCount);
+
   return (
     <div className="w-full space-y-16 pb-12">
       <section className="relative w-full overflow-hidden bg-gradient-to-b from-[#1E3A8A] via-[#1E3A8A] to-blue-950 text-white pt-14 pb-20">
@@ -1088,11 +1440,7 @@ function LandingPageView({ authUser, plan, userExamsCreatedCount, onStart, onOpe
                 <span>
                   مرحباً بك يا {authUser.name} • باقتك الحالية:{' '}
                   <strong className="text-white">
-                    {plan === 'free'
-                      ? `التجربة المجانية (متبقي ${Math.max(0, 2 - userExamsCreatedCount)} من ٢ امتحان)`
-                      : plan === 'term'
-                      ? 'باقة الترم (٤ شهور)'
-                      : 'الباقة الشهرية Pro'}
+                    {PLAN_LIMITS[plan]?.label} (متبقي {remaining} من {maxExams} امتحان)
                   </strong>
                 </span>
               </div>
@@ -1141,7 +1489,7 @@ function LandingPageView({ authUser, plan, userExamsCreatedCount, onStart, onOpe
               {
                 step: '٢',
                 title: 'اختر القالب ونماذج الغش',
-                desc: 'توليد تلقائي لـ ٣ نماذج (أ، ب، ج) بترتيب مبعثر للأسئلة والاختيارات + نموذج الإجابة.',
+                desc: 'توليد تلقائي لـ ٣ نماذج (أ، ب، ج) بترتيب مبعثر للأسئلة والاختيارات + توجيهات ذكية للـ AI.',
                 icon: ShieldCheck
               },
               {
@@ -1152,8 +1500,8 @@ function LandingPageView({ authUser, plan, userExamsCreatedCount, onStart, onOpe
               },
               {
                 step: '٤',
-                title: 'تصحيح فوري وشيت Excel',
-                desc: 'ارصد درجات الطلاب في ثوانٍ وأرسل تقرير واتساب لولي الأمر مباشرة.',
+                title: 'تصحيح وشهادات تفوق',
+                desc: 'ارصد درجات الطلاب وأصدر شهادة تقدير للمتفوقين وأرسل النتيجة لولي الأمر عبر واتساب.',
                 icon: FileSpreadsheet
               }
             ].map((card) => {
@@ -1230,11 +1578,10 @@ function LandingPageView({ authUser, plan, userExamsCreatedCount, onStart, onOpe
               </div>
               <ul className="space-y-3 text-sm text-slate-700 border-t border-slate-100 pt-5">
                 <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span><strong>٣٥ امتحان</strong> شهرياً من ملفاتك ومذكراتك</span></li>
-                <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span>رفع ملفات PDF حتى <strong>٣٠ صفحة</strong> + ملفات Word</span></li>
-                <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span><strong>عدد أسئلة مفتوح حسب رغبتك (حتى 60 سؤال في الامتحان)</strong></span></li>
-                <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span>توليد حتى <strong>٣ نماذج منع الغش (أ، ب، ج)</strong> + نموذج الإجابة</span></li>
-                <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span><strong>تحميل Word (.docx) قابل للتعديل + PDF بدون علامة مائية</strong></span></li>
-                <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span>تصحيح <strong>عدد غير محدود من الطلاب</strong> + تصدير Excel</span></li>
+                <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span><strong>توجيهات مخصصة للـ AI</strong> للتركيز على جزئيات أو إضافة معلومات</span></li>
+                <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span>رفع ملفات PDF حتى <strong>٣٠ صفحة</strong> + حتى <strong>60 سؤال</strong> في الامتحان</span></li>
+                <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span>توليد حتى <strong>٣ نماذج منع الغش (أ، ب، ج)</strong> + تحميل Word (.docx)</span></li>
+                <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span><strong>إرسال النتيجة لولي الأمر واتساب + إصدار شهادات تفوق</strong> للدرجة النهائية</span></li>
               </ul>
             </div>
             <button
@@ -1261,10 +1608,10 @@ function LandingPageView({ authUser, plan, userExamsCreatedCount, onStart, onOpe
               </div>
               <ul className="space-y-3 text-sm text-slate-700 border-t border-emerald-100 pt-5">
                 <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span><strong>١٥٠ امتحان</strong> طوال الترم الدراسي</span></li>
-                <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span>رفع ملفات PDF حتى <strong>٣٠ صفحة</strong> + ملفات Word</span></li>
-                <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span><strong>عدد أسئلة مفتوح حسب رغبتك (حتى 60 سؤال في الامتحان)</strong></span></li>
+                <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span><strong>توجيهات مخصصة للـ AI</strong> للتركيز على جزئيات أو إضافة معلومات</span></li>
+                <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span>رفع ملفات PDF حتى <strong>٣٠ صفحة</strong> + حتى <strong>60 سؤال</strong> في الامتحان</span></li>
                 <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span><strong>تحميل Word (.docx) قابل للتعديل + PDF بدون علامة مائية</strong></span></li>
-                <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span>تقارير واتساب جاهزة لأولياء الأمور بضغطة زر</span></li>
+                <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span><strong>إرسال النتيجة لولي الأمر واتساب + إصدار شهادات تفوق</strong> للدرجة النهائية</span></li>
               </ul>
             </div>
             <button
@@ -1281,10 +1628,10 @@ function LandingPageView({ authUser, plan, userExamsCreatedCount, onStart, onOpe
 }
 
 // ============================================================================
-// CHECKOUT & INSTANT ACTIVATION MODAL (VODAFONE CASH — 01068309704)
+// CHECKOUT & SINGLE-USE ACTIVATION MODAL (VODAFONE CASH — 01068309704)
 // ============================================================================
 function CheckoutModal({ planInfo, authUser, teacherProfile, onActivateCode, onClose }) {
-  const [teacherEmail, setTeacherEmail] = useState(authUser?.email || '');
+  const [teacherEmail] = useState(authUser?.email || '');
   const [activationCodeInput, setActivationCodeInput] = useState('');
 
   const whatsappMessage = encodeURIComponent(
@@ -1316,7 +1663,6 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onActivateCode, onC
           </div>
         )}
 
-        {/* Step 1 & 2: Vodafone Cash Payment */}
         <div className="bg-rose-50/70 border border-rose-200 rounded-xl p-4 space-y-2.5 text-sm">
           <div className="font-black text-rose-700 text-xs">الخطوة الأولى: التحويل عبر فودافون كاش (Vodafone Cash)</div>
           <div className="font-bold text-slate-800 text-xs sm:text-sm">
@@ -1329,7 +1675,7 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onActivateCode, onC
             01068309704
           </div>
           <p className="text-xs text-slate-600">
-            ٢. ابعت صورة إيصال التحويل على واتساب لاستلام <strong>كود التفعيل الفوري</strong> لحسابك.
+            ٢. ابعت صورة إيصال التحويل على واتساب لاستلام <strong>كود تفعيل خاص بحسابك لمرة واحدة</strong>.
           </p>
           <a
             href={`https://wa.me/201068309704?text=${whatsappMessage}`}
@@ -1342,11 +1688,10 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onActivateCode, onC
           </a>
         </div>
 
-        {/* Step 3: Enter Activation Code */}
         <form onSubmit={handleCodeSubmit} className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
           <div className="flex items-center gap-1.5 text-xs font-black text-[#1E3A8A]">
             <KeyRound className="w-4 h-4 text-[#10B981]" />
-            <span>الخطوة الثانية: أدخل كود التفعيل لتفعيل باقتك فوراً</span>
+            <span>الخطوة الثانية: أدخل كود التفعيل الخاص بحسابك ({authUser?.email || 'سجّل الدخول أولاً'})</span>
           </div>
           <div className="flex gap-2">
             <input
@@ -1354,7 +1699,7 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onActivateCode, onC
               dir="ltr"
               value={activationCodeInput}
               onChange={(e) => setActivationCodeInput(e.target.value)}
-              placeholder="مثال: MUEEN-PRO-200"
+              placeholder="MN-PRO-30-XXXX-XXXX"
               className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold text-left uppercase focus:border-[#1E3A8A] focus:outline-none"
             />
             <button
@@ -1371,7 +1716,7 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onActivateCode, onC
 }
 
 // ============================================================================
-// MODULE 2: TEACHER IDENTITY PROFILE (CLEAN & DISTINCT HEADER STYLES)
+// MODULE 2: TEACHER IDENTITY PROFILE
 // ============================================================================
 function TeacherBrandingView({ profile, setProfile, onSave }) {
   const handleLogoUpload = (e) => {
@@ -1545,7 +1890,7 @@ function TeacherBrandingView({ profile, setProfile, onSave }) {
 }
 
 // ============================================================================
-// REUSABLE PRINTABLE EXAM HEADER COMPONENT (3 DISTINCT VISUAL LAYOUTS)
+// REUSABLE PRINTABLE EXAM HEADER COMPONENT
 // ============================================================================
 function ExamHeaderRender({ profile, exam, modelLetter }) {
   const teacherDisplay = profile.name ? `${profile.title} / ${profile.name}` : 'بيانات المدرس';
@@ -1688,7 +2033,7 @@ function ExamHeaderRender({ profile, exam, modelLetter }) {
 }
 
 // ============================================================================
-// MODULE 3: EXAM GENERATOR ONLY VIEW (PDF 15 FREE / 30 PAID + WORD SUPPORT + 2 EXAMS FREE LIMIT)
+// MODULE 3: EXAM GENERATOR ONLY VIEW (WITH ALL-PLANS QUOTA & PRO AI CHAT BOX)
 // ============================================================================
 function ExamGeneratorOnlyView({
   plan,
@@ -1706,7 +2051,9 @@ function ExamGeneratorOnlyView({
   const autoSubject = teacherProfile.subject || authUser?.subject || '';
 
   const maxAllowedPdfPages = plan === 'free' ? 15 : 30;
-  const isFreeExamQuotaExhausted = plan === 'free' && userExamsCreatedCount >= 2;
+  const maxAllowedExams = PLAN_LIMITS[plan]?.maxExams || 2;
+  const remainingExams = Math.max(0, maxAllowedExams - userExamsCreatedCount);
+  const isExamQuotaExhausted = userExamsCreatedCount >= maxAllowedExams;
 
   const [sourceMode, setSourceMode] = useState('doc');
   const [uploadedFile, setUploadedFile] = useState(null);
@@ -1715,6 +2062,9 @@ function ExamGeneratorOnlyView({
   const [fileErrorBanner, setFileErrorBanner] = useState('');
   const [sourceText, setSourceText] = useState('');
 
+  // PRO FEATURE: Direct AI Instructions / Focus Box
+  const [aiCustomPrompt, setAiCustomPrompt] = useState('');
+
   const [preset, setPreset] = useState('monthly_exam');
   const [questionCount, setQuestionCount] = useState(10);
   const [questionCountNotice, setQuestionCountNotice] = useState('');
@@ -1722,6 +2072,7 @@ function ExamGeneratorOnlyView({
 
   const [variantsCount, setVariantsCount] = useState(plan === 'free' ? 1 : 3);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [retryStatusText, setRetryStatusText] = useState('');
 
   useEffect(() => {
     if (plan === 'free') {
@@ -1810,8 +2161,11 @@ function ExamGeneratorOnlyView({
   };
 
   const handleNextToStep2 = () => {
-    if (isFreeExamQuotaExhausted) {
-      const msg = 'لقد استهلكت الحد الأقصى للتجربة المجانية (امتحانان ٢ فقط). يرجى ترقية الباقة للمتابعة.';
+    if (isExamQuotaExhausted) {
+      const msg =
+        plan === 'free'
+          ? 'لقد استهلكت الحد الأقصى للتجربة المجانية (امتحانان ٢ فقط). يرجى ترقية الباقة للمتابعة.'
+          : `لقد استهلكت كامل رصيد باقتك الحالية (${maxAllowedExams} امتحان). يرجى تجديد الاشتراك للمتابعة.`;
       showToast(msg, 'error');
       onUpgradeRequest(msg);
       return;
@@ -1831,9 +2185,41 @@ function ExamGeneratorOnlyView({
     setStep(2);
   };
 
+  // Automatic Retry Wrapper to absorb temporary Gemini API "High Demand" (503) spikes
+  const callGeneratorWithAutoRetry = async (payload, maxRetries = 3) => {
+    let lastErr;
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      try {
+        if (attempt > 1) {
+          setRetryStatusText(`ضغط مؤقت على خادم الذكاء الاصطناعي... جاري إعادة المحاولة (${attempt}/${maxRetries})`);
+        }
+        return await MuEenBackendService.generateExamFromSource(payload);
+      } catch (err) {
+        lastErr = err;
+        const msg = String(err?.message || '').toLowerCase();
+        const isHighDemand =
+          msg.includes('high demand') ||
+          msg.includes('503') ||
+          msg.includes('overloaded') ||
+          msg.includes('temporarily') ||
+          msg.includes('rate');
+
+        if (isHighDemand && attempt < maxRetries) {
+          await new Promise(resolve => setTimeout(resolve, attempt * 2200));
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastErr;
+  };
+
   const handleGenerate = async () => {
-    if (isFreeExamQuotaExhausted) {
-      const msg = 'لقد استهلكت الحد الأقصى للتجربة المجانية (امتحانان ٢ فقط). اشترك الآن لإنشاء امتحانات غير محدودة.';
+    if (isExamQuotaExhausted) {
+      const msg =
+        plan === 'free'
+          ? 'لقد استهلكت الحد الأقصى للتجربة المجانية (امتحانان ٢ فقط). اشترك الآن لإنشاء امتحانات أكثر.'
+          : `لقد استهلكت كامل رصيد باقتك (${maxAllowedExams} امتحان). يرجى تجديد الاشتراك للمتابعة.`;
       showToast(msg, 'error');
       onUpgradeRequest(msg);
       return;
@@ -1849,10 +2235,19 @@ function ExamGeneratorOnlyView({
     }
 
     setIsGenerating(true);
+    setRetryStatusText('');
     try {
       const effectiveCount = plan === 'free' ? Math.min(15, questionCount) : questionCount;
-      const created = await MuEenBackendService.generateExamFromSource({
-        sourceText,
+      const trimmedAiPrompt = plan !== 'free' ? aiCustomPrompt.trim() : '';
+
+      // Combine custom AI prompt safely so it works even if backend reads sourceText directly
+      const enrichedSourceText = trimmedAiPrompt
+        ? `${sourceText}\n\n[توجيهات وملاحظات إضافية من المعلم للتركيز عليها أثناء وضع الأسئلة]:\n${trimmedAiPrompt}`.trim()
+        : sourceText;
+
+      const created = await callGeneratorWithAutoRetry({
+        sourceText: enrichedSourceText,
+        customInstructions: trimmedAiPrompt,
         uploadedFile,
         subject: autoSubject,
         preset,
@@ -1864,16 +2259,25 @@ function ExamGeneratorOnlyView({
       });
       onExamCreated(created);
     } catch (err) {
-      showToast(err?.message || 'حدث خطأ أثناء توليد الأسئلة', 'error');
+      const rawMsg = String(err?.message || '');
+      const isSpike =
+        rawMsg.toLowerCase().includes('high demand') ||
+        rawMsg.includes('503') ||
+        rawMsg.toLowerCase().includes('overloaded');
+
+      const friendlyMsg = isSpike
+        ? 'يوجد ضغط مرتفع مؤقت على خوادم الذكاء الاصطناعي حالياً. انتظر 5 ثوانٍ واضغط على "توليد الامتحان" مرة أخرى.'
+        : rawMsg || 'حدث خطأ أثناء توليد الأسئلة. حاول مرة أخرى.';
+      showToast(friendlyMsg, 'error');
     } finally {
       setIsGenerating(false);
+      setRetryStatusText('');
     }
   };
 
   return (
     <div className="w-full px-4 sm:px-8 lg:px-14 py-8">
       <div className="max-w-3xl mx-auto space-y-6">
-        {/* Top Teacher Info & Free Quota Banner */}
         <div className="bg-white rounded-2xl p-4 border border-slate-200 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#1E3A8A] flex items-center justify-center font-black">
@@ -1888,15 +2292,15 @@ function ExamGeneratorOnlyView({
           </div>
 
           <div className="flex items-center gap-2">
-            {plan === 'free' && (
-              <span className={`text-xs font-extrabold px-3 py-1.5 rounded-xl border ${
-                isFreeExamQuotaExhausted
-                  ? 'bg-rose-50 text-rose-800 border-rose-200'
-                  : 'bg-amber-50 text-amber-900 border-amber-200'
-              }`}>
-                الامتحانات المتبقية مجاناً: {Math.max(0, 2 - userExamsCreatedCount)} من 2
-              </span>
-            )}
+            <span className={`text-xs font-extrabold px-3 py-1.5 rounded-xl border ${
+              isExamQuotaExhausted
+                ? 'bg-rose-50 text-rose-800 border-rose-200'
+                : plan === 'free'
+                ? 'bg-amber-50 text-amber-900 border-amber-200'
+                : 'bg-emerald-50 text-emerald-900 border-emerald-200'
+            }`}>
+              الامتحانات المتبقية ({PLAN_LIMITS[plan]?.shortBadge}): {remainingExams} من {maxAllowedExams}
+            </span>
             <button
               onClick={onOpenBranding}
               className="text-xs font-bold text-[#1E3A8A] bg-blue-50 hover:bg-blue-100 px-3.5 py-2 rounded-xl transition-colors cursor-pointer"
@@ -1906,28 +2310,32 @@ function ExamGeneratorOnlyView({
           </div>
         </div>
 
-        {/* Strict 2-Exam Exhausted Alert Banner */}
-        {isFreeExamQuotaExhausted && (
+        {isExamQuotaExhausted && (
           <div className="bg-rose-50 border-2 border-rose-400 rounded-2xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="font-black text-sm text-rose-900 flex items-center gap-2">
                 <Lock className="w-4 h-4 text-rose-600" />
-                <span>انتهت باقة التجربة المجانية (امتحانان ٢ فقط)</span>
+                <span>
+                  {plan === 'free'
+                    ? 'انتهت باقة التجربة المجانية (امتحانان ٢ فقط)'
+                    : `انتهى رصيد الامتحانات في باقتك الحالية (${maxAllowedExams} امتحان)`}
+                </span>
               </div>
               <p className="text-xs text-rose-800 leading-relaxed">
-                لقد قمت بإعداد امتحانين مجانيين بالفعل. اشترك الآن في الباقة الشهرية أو باقة الترم لإنشاء امتحانات غير محدودة ورفع ملفات حتى ٣٠ صفحة.
+                {plan === 'free'
+                  ? 'لقد قمت بإعداد امتحانين مجانيين بالفعل. اشترك الآن في الباقة الشهرية (٣٥ امتحان) أو باقة الترم (١٥٠ امتحان) للمتابعة.'
+                  : 'لقد استهلكت كامل عدد الامتحانات المسموح في باقتك. يمكنك تجديد الاشتراك بكود تفعيل جديد لإضافة رصيد امتحانات جديد.'}
               </p>
             </div>
             <button
-              onClick={() => onUpgradeRequest('لقد استهلكت الامتحانين المجانيين. قم بالترقية للمتابعة.')}
+              onClick={() => onUpgradeRequest('لقد استهلكت كامل رصيد الامتحانات المتاح لباقتك. قم بالترقية أو التجديد للمتابعة.')}
               className="px-5 py-3 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-black text-xs shrink-0 cursor-pointer"
             >
-              ترقية الباقة الآن
+              {plan === 'free' ? 'ترقية الباقة الآن' : 'تجديد الاشتراك الآن'}
             </button>
           </div>
         )}
 
-        {/* Dedicated Exam Generator Card */}
         <div className="bg-white rounded-3xl border border-slate-200 shadow-md overflow-hidden">
           <div className="bg-[#1E3A8A] text-white p-6">
             <h1 className="font-black text-xl sm:text-2xl flex items-center gap-2.5">
@@ -2085,17 +2493,62 @@ function ExamGeneratorOnlyView({
                   </div>
                 )}
 
+                {/* PRO FEATURE: Direct AI Custom Instructions / Focus Box */}
+                <div className={`rounded-2xl p-4 border-2 space-y-2.5 ${
+                  plan === 'free'
+                    ? 'bg-slate-50 border-slate-200'
+                    : 'bg-blue-50/40 border-[#1E3A8A]/30'
+                }`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-1.5 text-xs font-black text-[#1E3A8A]">
+                      <MessageSquarePlus className="w-4 h-4 text-[#10B981]" />
+                      <span>توجيهات مخصصة للذكاء الاصطناعي (اختياري)</span>
+                    </label>
+                    {plan === 'free' ? (
+                      <button
+                        type="button"
+                        onClick={() => onUpgradeRequest('ميزة توجيه الذكاء الاصطناعي للتركيز على جزئيات محددة أو إضافة معلومات متاحة في الباقة الشهرية وباقة الترم.')}
+                        className="inline-flex items-center gap-1 text-[10px] font-black px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 hover:bg-amber-200 cursor-pointer"
+                      >
+                        <Lock className="w-3 h-3" />
+                        <span>ميزة Pro — اضغط للترقية</span>
+                      </button>
+                    ) : (
+                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
+                        مفعّل لباقتك
+                      </span>
+                    )}
+                  </div>
+
+                  {plan === 'free' ? (
+                    <div
+                      onClick={() => onUpgradeRequest('ميزة توجيه الذكاء الاصطناعي للتركيز على جزئيات محددة أو إضافة معلومات متاحة في الباقة الشهرية وباقة الترم.')}
+                      className="p-3 rounded-xl bg-white border border-dashed border-slate-300 text-xs text-slate-500 cursor-pointer hover:border-[#1E3A8A] transition-colors"
+                    >
+                      🔒 في الباقة الشهرية وباقة الترم يمكنك مخاطبة الـ AI هنا لطلب التركيز على درس معين، أو إضافة معلومة إضافية، أو تحديد مستوى صعوبة معين للأسئلة.
+                    </div>
+                  ) : (
+                    <textarea
+                      rows={3}
+                      value={aiCustomPrompt}
+                      onChange={(e) => setAiCustomPrompt(e.target.value)}
+                      placeholder="اكتب توجيهك للـ AI هنا... مثال: ركّز على أسئلة الفهم والتطبيق في الجزء الثاني، أو أضف سؤالين عن المعلومة التالية: (...)"
+                      className="w-full p-3 rounded-xl border border-slate-300 text-xs sm:text-sm leading-relaxed focus:border-[#1E3A8A] focus:outline-none"
+                    />
+                  )}
+                </div>
+
                 <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-emerald-900">
                   <ShieldCheck className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
                   <span>
-                    <strong>ضمان الالتزام بالمصدر:</strong> لن يتم توليد أي سؤال من خارج المحتوى المرفوع، مع إرفاق رقم الصفحة والفقرة بجانب كل سؤال.
+                    <strong>ضمان الالتزام بالمصدر:</strong> لن يتم توليد أي سؤال من خارج المحتوى المرفوع (أو توجيهاتك المضافة)، مع إرفاق رقم الصفحة والفقرة بجانب كل سؤال.
                   </span>
                 </div>
 
                 <button
                   type="button"
                   onClick={handleNextToStep2}
-                  disabled={Boolean(fileErrorBanner) || isVerifyingFile || isFreeExamQuotaExhausted}
+                  disabled={Boolean(fileErrorBanner) || isVerifyingFile || isExamQuotaExhausted}
                   className="w-full py-3.5 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <span>التالي: اختيار القالب وعدد الأسئلة</span>
@@ -2286,6 +2739,9 @@ function ExamGeneratorOnlyView({
                   <p>• <strong>اسم الامتحان:</strong> {examTitle}</p>
                   <p>• <strong>المادة والصف:</strong> {autoSubject} — {gradeLevel}</p>
                   <p>• <strong>عدد الأسئلة:</strong> {questionCount} سؤال ({variantsCount === 1 ? 'نموذج أ فقط' : `${variantsCount} نماذج`})</p>
+                  {plan !== 'free' && aiCustomPrompt.trim() && (
+                    <p>• <strong>توجيهات إضافية للـ AI:</strong> {aiCustomPrompt.trim()}</p>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-3 pt-2">
@@ -2299,13 +2755,13 @@ function ExamGeneratorOnlyView({
                   <button
                     type="button"
                     onClick={handleGenerate}
-                    disabled={isGenerating || Boolean(fileErrorBanner) || isFreeExamQuotaExhausted}
+                    disabled={isGenerating || Boolean(fileErrorBanner) || isExamQuotaExhausted}
                     className="flex-1 py-4 px-5 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-sm sm:text-base shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {isGenerating ? (
                       <>
                         <RefreshCw className="w-5 h-5 animate-spin" />
-                        <span>جاري توليد الأسئلة وتنسيق الورقة...</span>
+                        <span>{retryStatusText || 'جاري توليد الأسئلة وتنسيق الورقة...'}</span>
                       </>
                     ) : (
                       <>
@@ -2403,7 +2859,7 @@ function ExamPreviewPrintView({
       if (window.docx) {
         const {
           Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell,
-          WidthType, AlignmentType, BorderStyle, VerticalAlign, ImageRun
+          WidthType, AlignmentType, BorderStyle, VerticalAlign, ImageRun, TableLayoutType
         } = window.docx;
 
         const buildBidiTextRuns = (rawText, styleOpts = {}) => {
@@ -2424,80 +2880,143 @@ function ExamPreviewPrintView({
           });
         };
 
+        const blueBorder = { style: BorderStyle.SINGLE, size: 12, color: '1E3A8A' };
+        const subtleBorder = { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' };
         const noBorder = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
-        const borderlessCellBorders = { top: noBorder, bottom: noBorder, left: noBorder, right: noBorder };
         const logoBytes = teacherProfile.logoDataUrl ? dataUrlToUint8Array(teacherProfile.logoDataUrl) : null;
 
         const headerTable = new Table({
-          width: { size: 100, type: WidthType.PERCENTAGE },
+          width: { size: 10466, type: WidthType.DXA },
+          columnWidths: [7266, 3200],
+          layout: TableLayoutType.FIXED,
           visuallyRightToLeft: true,
           borders: {
-            top: noBorder,
-            bottom: { style: BorderStyle.SINGLE, size: 12, color: '1E3A8A' },
-            left: noBorder,
-            right: noBorder,
-            insideHorizontal: noBorder,
-            insideVertical: noBorder,
+            top: blueBorder,
+            bottom: blueBorder,
+            left: blueBorder,
+            right: blueBorder,
+            insideHorizontal: subtleBorder,
+            insideVertical: subtleBorder,
           },
           rows: [
             new TableRow({
               children: [
                 new TableCell({
-                  width: { size: 75, type: WidthType.PERCENTAGE },
+                  width: { size: 7266, type: WidthType.DXA },
                   verticalAlign: VerticalAlign.CENTER,
-                  borders: borderlessCellBorders,
+                  margins: { top: 140, bottom: 140, left: 180, right: 180 },
+                  borders: { top: noBorder, bottom: subtleBorder, left: subtleBorder, right: noBorder },
                   children: [
                     ...(teacherProfile.centerName ? [
                       new Paragraph({
                         alignment: AlignmentType.RIGHT,
                         bidirectional: true,
-                        children: buildBidiTextRuns(teacherProfile.centerName, { bold: true, size: 20, color: '475569' }),
+                        spacing: { after: 40 },
+                        children: buildBidiTextRuns(teacherProfile.centerName, { bold: true, size: 22, color: '475569' }),
                       })
                     ] : []),
                     new Paragraph({
                       alignment: AlignmentType.RIGHT,
                       bidirectional: true,
-                      children: buildBidiTextRuns(`${teacherProfile.title} / ${teacherProfile.name}`, {
-                        bold: true,
-                        size: 28,
-                        color: '1E3A8A',
-                      }),
+                      spacing: { after: 60 },
+                      children: buildBidiTextRuns(
+                        `${teacherProfile.title || 'أستاذ'} / ${teacherProfile.name || 'المعلم'}`,
+                        { bold: true, size: 30, color: '1E3A8A' }
+                      ),
                     }),
                     new Paragraph({
                       alignment: AlignmentType.RIGHT,
                       bidirectional: true,
                       children: buildBidiTextRuns(
-                        `مادة: ${teacherProfile.subject}${teacherProfile.phone ? `  |  هاتف: ${teacherProfile.phone}` : ''}`,
-                        { bold: true, size: 20, color: '334155' }
+                        `المادة: ${teacherProfile.subject || 'المادة الدراسية'}${teacherProfile.phone ? `   |   هاتف: ${teacherProfile.phone}` : ''}`,
+                        { bold: true, size: 22, color: '1E293B' }
                       ),
                     }),
                   ],
                 }),
                 new TableCell({
-                  width: { size: 25, type: WidthType.PERCENTAGE },
+                  width: { size: 3200, type: WidthType.DXA },
                   verticalAlign: VerticalAlign.CENTER,
-                  borders: borderlessCellBorders,
+                  margins: { top: 140, bottom: 140, left: 140, right: 140 },
+                  borders: { top: noBorder, bottom: subtleBorder, left: noBorder, right: subtleBorder },
                   children: [
                     new Paragraph({
-                      alignment: AlignmentType.LEFT,
+                      alignment: AlignmentType.CENTER,
                       bidirectional: true,
+                      spacing: { after: 60 },
                       children: [
                         new TextRun({
                           text: `نموذج (${activeVariant.modelLetter})`,
                           bold: true,
-                          size: 22,
+                          size: 26,
                           color: '1E3A8A',
                           font: 'Cairo',
                           rightToLeft: true,
                         }),
                       ],
                     }),
+                    new Paragraph({
+                      alignment: AlignmentType.CENTER,
+                      bidirectional: true,
+                      children: buildBidiTextRuns(currentExam.gradeLevel || '', {
+                        bold: true,
+                        size: 20,
+                        color: '0F172A',
+                      }),
+                    }),
                     ...(logoBytes ? [
                       new Paragraph({
-                        alignment: AlignmentType.LEFT,
-                        children: [new ImageRun({ data: logoBytes, transformation: { width: 56, height: 56 } })],
+                        alignment: AlignmentType.CENTER,
+                        spacing: { before: 80 },
+                        children: [new ImageRun({ data: logoBytes, transformation: { width: 52, height: 52 } })],
                       })
                     ] : [])
+                  ],
+                }),
+              ],
+            }),
+            new TableRow({
+              children: [
+                new TableCell({
+                  width: { size: 7266, type: WidthType.DXA },
+                  margins: { top: 100, bottom: 100, left: 180, right: 180 },
+                  borders: { top: subtleBorder, bottom: noBorder, left: subtleBorder, right: noBorder },
+                  children: [
+                    new Paragraph({
+                      alignment: AlignmentType.RIGHT,
+                      bidirectional: true,
+                      children: [
+                        new TextRun({
+                          text: 'اسم الطالب: ........................................................................',
+                          bold: true,
+                          size: 22,
+                          color: '0F172A',
+                          font: 'Cairo',
+                          rightToLeft: true,
+                        }),
+                      ],
+                    }),
+                  ],
+                }),
+                new TableCell({
+                  width: { size: 3200, type: WidthType.DXA },
+                  margins: { top: 100, bottom: 100, left: 140, right: 140 },
+                  borders: { top: subtleBorder, bottom: noBorder, left: noBorder, right: subtleBorder },
+                  children: [
+                    new Paragraph({
+                      alignment: AlignmentType.RIGHT,
+                      bidirectional: true,
+                      children: [
+                        new TextRun({
+                          text: 'المجموعة: ...........................',
+                          bold: true,
+                          size: 22,
+                          color: '0F172A',
+                          font: 'Cairo',
+                          rightToLeft: true,
+                        }),
+                      ],
+                    }),
                   ],
                 }),
               ],
@@ -2510,17 +3029,17 @@ function ExamPreviewPrintView({
           new Paragraph({
             alignment: AlignmentType.CENTER,
             bidirectional: true,
-            spacing: { before: 160, after: 160 },
+            spacing: { before: 200, after: 180 },
             children: buildBidiTextRuns(`${currentExam.title} (${currentExam.gradeLevel})`, {
               bold: true,
-              size: 26,
+              size: 28,
               color: '0F172A',
             }),
           }),
           new Paragraph({
             alignment: AlignmentType.RIGHT,
             bidirectional: true,
-            spacing: { before: 180, after: 120 },
+            spacing: { before: 160, after: 120 },
             children: [
               new TextRun({
                 text: 'القسم الأول: الأسئلة الموضوعية (اختر الإجابة الصحيحة / صح أم خطأ)',
@@ -2664,7 +3183,17 @@ function ExamPreviewPrintView({
         }
 
         const doc = new Document({
-          sections: [{ properties: { page: { margin: { top: 720, right: 720, bottom: 720, left: 720 } } }, children }],
+          sections: [
+            {
+              properties: {
+                page: {
+                  margin: { top: 720, right: 720, bottom: 720, left: 720 },
+                  textDirection: 'rlTb',
+                },
+              },
+              children,
+            },
+          ],
         });
 
         const blob = await Packer.toBlob(doc);
@@ -3185,12 +3714,14 @@ function SmartGradingView({
 }
 
 // ============================================================================
-// MODULE 5B: RESULTS & EXCEL (.XLSX) + DIRECT PARENT WHATSAPP REPORT DASHBOARD
+// MODULE 5B: RESULTS, EXCEL (.XLSX), PRO WHATSAPP PARENT REPORT & CERTIFICATE
 // ============================================================================
 function ResultsExcelDashboardView({
-  exam, exams, setSelectedExamId, submissions, onUpdateEssayScore,
-  onExportExcel, teacherProfile, onGoToGrading, onGoToGenerator
+  plan, exam, exams, setSelectedExamId, submissions, onUpdateEssayScore,
+  onExportExcel, teacherProfile, onGoToGrading, onGoToGenerator, onUpgradeRequest
 }) {
+  const [certificateStudent, setCertificateStudent] = useState(null);
+
   if (!exam) {
     return (
       <div className="w-full px-4 sm:px-8 py-16 flex items-center justify-center">
@@ -3200,7 +3731,7 @@ function ResultsExcelDashboardView({
           </div>
           <h2 className="text-2xl font-black text-[#1E3A8A]">كشف الدرجات فارغ حالياً</h2>
           <p className="text-sm text-slate-600 leading-relaxed">
-            قم بإعداد امتحان وتصحيح أوراق الطلاب أولاً لتظهر هنا الدرجات وتقارير واتساب أولياء الأمور.
+            قم بإعداد امتحان وتصحيح أوراق الطلاب أولاً لتظهر هنا الدرجات وتقارير واتساب أولياء الأمور وشهادات التفوق.
           </p>
           <button
             onClick={onGoToGenerator}
@@ -3245,7 +3776,7 @@ function ResultsExcelDashboardView({
         <div>
           <h1 className="text-2xl font-black text-[#1E3A8A]">كشف الدرجات وتحليل مستوى الطلاب</h1>
           <p className="text-xs text-slate-500 mt-1">
-            يتم رصد درجات الموضوعي والمقالي تلقائياً مع إمكانية التعديل وإرسال النتيجة لرقم ولي الأمر عبر واتساب.
+            رصد درجات الموضوعي والمقالي، وإرسال النتيجة لولي الأمر عبر واتساب، وإصدار شهادات تفوق للحاصلين على الدرجة النهائية.
           </p>
         </div>
 
@@ -3292,7 +3823,7 @@ function ResultsExcelDashboardView({
               <th className="py-3.5 px-3">المقالي</th>
               <th className="py-3.5 px-3">المجموع الكلي</th>
               <th className="py-3.5 px-4">نقاط الضعف للمراجعة</th>
-              <th className="py-3.5 px-4 text-center">إرسال لولي الأمر</th>
+              <th className="py-3.5 px-4 text-center">إجراءات Pro (واتساب وشهادة التفوق)</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 text-sm">
@@ -3306,10 +3837,20 @@ function ResultsExcelDashboardView({
               submissions.map((sub) => {
                 const total = sub.objectiveScore + sub.essayScore;
                 const maxTotal = sub.maxObjectiveScore + sub.maxEssayScore;
+                const isFullScore = maxTotal > 0 && total >= maxTotal;
+
                 return (
                   <tr key={sub.id} className="hover:bg-slate-50/70 transition-colors">
                     <td className="py-3.5 px-4">
-                      <div className="font-extrabold text-slate-900">{sub.studentName}</div>
+                      <div className="font-extrabold text-slate-900 flex items-center gap-1.5">
+                        <span>{sub.studentName}</span>
+                        {isFullScore && (
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+                            <Trophy className="w-3 h-3 text-amber-600" />
+                            <span>الدرجة النهائية</span>
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[11px] text-slate-400">وقت الرصد: {sub.submittedAt}</div>
                     </td>
                     <td className="py-3.5 px-3 font-mono text-xs font-bold text-slate-700" dir="ltr">
@@ -3361,16 +3902,57 @@ function ResultsExcelDashboardView({
                         </div>
                       )}
                     </td>
-                    <td className="py-3.5 px-4 text-center">
-                      <a
-                        href={buildWhatsAppParentLink(sub)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-extrabold text-xs transition-colors"
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                        <span>{sub.parentPhone ? 'إرسال لولي الأمر' : 'مشاركة واتساب'}</span>
-                      </a>
+                    <td className="py-3.5 px-4">
+                      <div className="flex items-center justify-center gap-2 flex-wrap">
+                        {/* PRO ONLY: WhatsApp Parent Report */}
+                        {plan === 'free' ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpgradeRequest('إرسال تقارير الدرجات إلى أولياء الأمور عبر واتساب متاح في الباقة الشهرية وباقة الترم فقط.')
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-amber-50 text-slate-600 border border-slate-300 font-extrabold text-xs transition-colors cursor-pointer"
+                          >
+                            <Lock className="w-3.5 h-3.5 text-amber-600" />
+                            <span>واتساب ولي الأمر (Pro)</span>
+                          </button>
+                        ) : (
+                          <a
+                            href={buildWhatsAppParentLink(sub)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-extrabold text-xs transition-colors"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>{sub.parentPhone ? 'إرسال لولي الأمر' : 'مشاركة واتساب'}</span>
+                          </a>
+                        )}
+
+                        {/* PRO ONLY: Full-Score Student Certificate */}
+                        {isFullScore && (
+                          plan === 'free' ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpgradeRequest('إصدار وطباعة شهادات التقدير للطلاب الحاصلين على الدرجة النهائية متاح في الباقة الشهرية وباقة الترم.')
+                              }
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-extrabold text-xs transition-colors cursor-pointer"
+                            >
+                              <Lock className="w-3.5 h-3.5 text-amber-600" />
+                              <span>شهادة تفوق (Pro)</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setCertificateStudent(sub)}
+                              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-extrabold text-xs transition-colors cursor-pointer shadow-2xs"
+                            >
+                              <Award className="w-3.5 h-3.5 text-[#10B981]" />
+                              <span>شهادة تفوق</span>
+                            </button>
+                          )
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -3378,6 +3960,120 @@ function ResultsExcelDashboardView({
             )}
           </tbody>
         </table>
+      </div>
+
+      {/* PRINTABLE STUDENT CERTIFICATE MODAL (PRO) */}
+      {certificateStudent && (
+        <StudentCertificateModal
+          student={certificateStudent}
+          exam={exam}
+          teacherProfile={teacherProfile}
+          onClose={() => setCertificateStudent(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
+// STUDENT FULL-SCORE CERTIFICATE MODAL (PRO FEATURE)
+// ============================================================================
+function StudentCertificateModal({ student, exam, teacherProfile, onClose }) {
+  const total = student.objectiveScore + student.essayScore;
+  const maxTotal = student.maxObjectiveScore + student.maxEssayScore;
+  const teacherDisplay = teacherProfile.name
+    ? `${teacherProfile.title || 'أستاذ'} / ${teacherProfile.name}`
+    : 'إدارة المادة';
+
+  return (
+    <div className="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+      <div className="bg-white rounded-3xl max-w-3xl w-full p-6 shadow-2xl border border-slate-200 space-y-5 my-6">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2">
+            <Award className="w-5 h-5 text-[#10B981]" />
+            <h3 className="font-black text-base text-[#1E3A8A]">معاينة وطباعة شهادة التفوق</h3>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="px-4 py-2 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <Printer className="w-4 h-4" />
+              <span>طباعة / حفظ الشهادة PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Printable Certificate Canvas */}
+        <div
+          id="printable-certificate-sheet"
+          className="bg-gradient-to-br from-amber-50/60 via-white to-blue-50/50 border-8 border-double border-[#1E3A8A] rounded-2xl p-8 sm:p-12 text-center space-y-6 relative overflow-hidden"
+        >
+          <div className="flex items-center justify-between gap-4 border-b-2 border-amber-300/70 pb-4">
+            <div className="text-right">
+              {teacherProfile.centerName && (
+                <div className="text-xs font-extrabold text-slate-600">{teacherProfile.centerName}</div>
+              )}
+              <div className="text-sm font-black text-[#1E3A8A]">{teacherDisplay}</div>
+              <div className="text-xs font-bold text-slate-600">
+                مادة: {teacherProfile.subject || exam.gradeLevel}
+              </div>
+            </div>
+
+            {teacherProfile.logoDataUrl ? (
+              <img
+                src={teacherProfile.logoDataUrl}
+                alt="Logo"
+                className="w-16 h-16 object-contain rounded-xl border border-amber-200 bg-white p-1"
+              />
+            ) : (
+              <div className="w-14 h-14 rounded-full bg-amber-100 border-2 border-amber-400 flex items-center justify-center text-amber-700">
+                <Trophy className="w-7 h-7" />
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-2 pt-2">
+            <div className="inline-block px-4 py-1 rounded-full bg-amber-100 text-amber-900 font-black text-xs border border-amber-300">
+              تقدير وتكريم للمتفوقين
+            </div>
+            <h2 className="text-3xl sm:text-4xl font-black text-[#1E3A8A] tracking-tight">
+              شهادة تقدير وتفوق علمي
+            </h2>
+          </div>
+
+          <div className="space-y-3 text-slate-700 max-w-xl mx-auto leading-loose">
+            <p className="text-sm sm:text-base font-bold">
+              يسرّ <strong className="text-[#1E3A8A]">{teacherDisplay}</strong> أن يتقدم بخالص التهنئة والتقدير إلى الطالب/ة المتفوق/ة:
+            </p>
+            <div className="py-2 px-6 rounded-2xl bg-white border-2 border-[#10B981] text-2xl sm:text-3xl font-black text-slate-900 shadow-2xs">
+              {student.studentName}
+            </div>
+            <p className="text-sm sm:text-base font-bold">
+              وذلك لحصوله على <strong className="text-emerald-700">الدرجة النهائية ({total} من {maxTotal})</strong> في{' '}
+              <strong className="text-[#1E3A8A]">{exam.title}</strong> ({exam.gradeLevel})، متمنين له دوام التميز والنجاح.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-6 pt-6 border-t border-slate-200 text-xs font-extrabold text-slate-700">
+            <div className="space-y-1">
+              <div className="text-slate-400">تاريخ الإصدار</div>
+              <div>{new Date().toLocaleDateString('ar-EG')}</div>
+            </div>
+            <div className="space-y-1">
+              <div className="text-slate-400">توقيع المعلم</div>
+              <div className="text-[#1E3A8A] font-black">{teacherDisplay}</div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );
