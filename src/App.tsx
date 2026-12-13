@@ -8,6 +8,13 @@ import {
   LogIn, LogOut, UserPlus, Menu, Copy, Shield, MessageSquarePlus, Trophy
 } from 'lucide-react';
 import { MuEenBackendService } from './ai';
+import {
+  hasDeviceClaimedFreeTrial,
+  markDeviceFreeTrialClaimed,
+  compressLogoImage,
+  exportBackupJson,
+  importBackupJson
+} from './storageProtection';
 
 // ============================================================================
 // 1. CLIENT-SIDE UTILITIES: FULL-SCREEN & WHITE INPUTS RESET, SCRIPTS & PDF
@@ -487,10 +494,14 @@ export default function App() {
     }
   };
 
-  const handleAuthSuccess = (userObj) => {
+  const handleAuthSuccess = (userObj, isTrialBlockedOnDevice = false) => {
     setAuthUser(userObj);
     try {
       localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(userObj));
+      const rawUsage = localStorage.getItem(STORAGE_KEYS.EXAM_USAGE);
+      if (rawUsage) {
+        setUsageMap(JSON.parse(rawUsage));
+      }
     } catch {}
 
     updateTeacherProfile(prev => ({
@@ -499,7 +510,20 @@ export default function App() {
       subject: userObj.subject || prev.subject
     }));
 
-    showToast(`أهلاً بك يا ${userObj.name || 'أستاذنا الفاضل'}! تم تسجيل دخولك بنجاح.`);
+    if (isTrialBlockedOnDevice) {
+      showToast(
+        'تم إنشاء حسابك بنجاح! نظراً لاستهلاك التجربة المجانية مسبقاً على هذا الجهاز، يرجى إدخال كود التفعيل للمتابعة.',
+        'error'
+      );
+      setCheckoutPlan({
+        name: 'الباقة الشهرية Pro',
+        price: '200 جنيه / شهر',
+        reason: 'تم استخدام الباقة المجانية مسبقاً على هذا المتصفح. أدخل كود التفعيل لتفعيل حسابك الجديد.'
+      });
+    } else {
+      showToast(`أهلاً بك يا ${userObj.name || 'أستاذنا الفاضل'}! تم تسجيل دخولك بنجاح.`);
+    }
+
     setNavHistory([]);
     setActiveTab('landing');
   };
@@ -886,13 +910,50 @@ export default function App() {
 
             <div className="p-5 border-t border-slate-100 space-y-2">
               {authUser && (
-                <button
-                  onClick={handleLogout}
-                  className="w-full py-2.5 px-4 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <LogOut className="w-4 h-4" />
-                  <span>تسجيل الخروج من الحساب</span>
-                </button>
+                <>
+                  <div className="grid grid-cols-2 gap-2 pb-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        exportBackupJson(authUser.email);
+                        showToast('تم تحميل ملف النسخة الاحتياطية (.json) بنجاح!');
+                      }}
+                      className="py-2 px-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#1E3A8A] font-extrabold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>نسخة احتياطية</span>
+                    </button>
+
+                    <label className="py-2 px-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-extrabold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>استعادة نسخة</span>
+                      <input
+                        type="file"
+                        accept=".json,application/json"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          try {
+                            await importBackupJson(file);
+                            showToast('تمت استعادة النسخة الاحتياطية بنجاح! جاري تحديث الصفحة...');
+                            setTimeout(() => window.location.reload(), 900);
+                          } catch (err) {
+                            showToast(err?.message || 'فشل استعادة النسخة الاحتياطية', 'error');
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  <button
+                    onClick={handleLogout}
+                    className="w-full py-2.5 px-4 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>تسجيل الخروج من الحساب</span>
+                  </button>
+                </>
               )}
             </div>
           </aside>
@@ -1258,6 +1319,8 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
         return;
       }
 
+      const alreadyClaimedDeviceTrial = hasDeviceClaimedFreeTrial();
+
       const newTeacher = {
         email: normalizedEmail,
         password: trimmedPassword,
@@ -1270,8 +1333,21 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
 
       saveRegisteredUsers([...registeredUsers, newTeacher]);
 
+      if (alreadyClaimedDeviceTrial) {
+        // الجهاز استهلك التجربة المجانية مسبقاً -> رصيد الحساب الجديد = 0 امتحانات مجانية
+        try {
+          const rawUsage = localStorage.getItem(STORAGE_KEYS.EXAM_USAGE);
+          const currentUsage = rawUsage ? JSON.parse(rawUsage) : {};
+          currentUsage[normalizedEmail] = PLAN_LIMITS.free.maxExams;
+          localStorage.setItem(STORAGE_KEYS.EXAM_USAGE, JSON.stringify(currentUsage));
+        } catch {}
+      } else {
+        // أول حساب على هذا المتصفح يحصل على الامتحانين المجانيين ويقفل الجهاز ضد التكرار
+        markDeviceFreeTrialClaimed(normalizedEmail);
+      }
+
       const { password: _hidden, ...safeSessionUser } = newTeacher;
-      onAuthSuccess(safeSessionUser);
+      onAuthSuccess(safeSessionUser, alreadyClaimedDeviceTrial);
       return;
     }
 
@@ -1746,14 +1822,19 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onActivateCode, onC
 // MODULE 2: TEACHER IDENTITY PROFILE
 // ============================================================================
 function TeacherBrandingView({ profile, setProfile, onSave }) {
-  const handleLogoUpload = (e) => {
+  const handleLogoUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setProfile(prev => ({ ...prev, logoDataUrl: reader.result }));
-    };
-    reader.readAsDataURL(file);
+    try {
+      const compressedDataUrl = await compressLogoImage(file, 250, 0.82);
+      setProfile(prev => ({ ...prev, logoDataUrl: compressedDataUrl }));
+    } catch {
+      const reader = new FileReader();
+      reader.onload = () => {
+        setProfile(prev => ({ ...prev, logoDataUrl: reader.result }));
+      };
+      reader.readAsDataURL(file);
+    }
   };
 
   return (
