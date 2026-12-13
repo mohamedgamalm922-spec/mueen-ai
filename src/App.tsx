@@ -8,6 +8,7 @@ import {
   Clock, HelpCircle, BarChart3, ArrowLeft, ExternalLink, Settings,
   LogIn, LogOut, UserPlus, Mail, KeyRound
 } from 'lucide-react';
+import { MuEenBackendService } from './ai';
 
 // ============================================================================
 // 1. CLIENT-SIDE UTILITIES: EXTERNAL SCRIPTS LOADER & PURE BROWSER PDF COUNTER
@@ -89,9 +90,9 @@ function useExternalScripts() {
 }
 
 /**
- * Pure browser PDF page counter (zero external ESM dependencies).
- * Inspects PDF binary structure for /Type /Page dictionary objects (excluding /Type /Pages)
- * and /Count entries in the page tree so oversized PDFs (>15 pages) are strictly rejected.
+- Pure browser PDF page counter (zero external ESM dependencies).
+- Inspects PDF binary structure for /Type /Page dictionary objects (excluding /Type /Pages)
+- and /Count entries in the page tree so oversized PDFs (>15 pages) are strictly rejected.
  */
 async function countPdfPagesInBrowser(file) {
   const arrayBuffer = await file.arrayBuffer();
@@ -193,333 +194,6 @@ function ExamQrCode({ value, size = 84 }) {
     </svg>
   );
 }
-
-// ============================================================================
-// 3. BACKEND & AI SERVICE LAYER (SUPABASE + GEMINI EDGE FUNCTION READY)
-// ============================================================================
-const MuEenBackendService = {
-  async generateExamFromSource({ sourceText, preset, customConfig, questionCount, variantsCount, examTitle, gradeLevel }) {
-    await new Promise(resolve => setTimeout(resolve, 900));
-
-    const mcqPool = [
-      {
-        id: 'mcq-1',
-        type: 'mcq',
-        text: 'إذا زادت القوة المحصلة المؤثرة على جسم متحرك للضعف مع ثبوت كتلته، فإن عجلة تحركه:',
-        options: ['تقل للنصف', 'تزداد للضعف', 'تظل ثابتة', 'تزداد لأربعة أمثالها'],
-        correctIndex: 1,
-        points: 1,
-        reference: 'صفحة ٣ - قانون نيوتن الثاني',
-        topic: 'قانون نيوتن الثاني'
-      },
-      {
-        id: 'mcq-2',
-        type: 'mcq',
-        text: 'وحدة قياس كمية التحرك (p) في النظام الدولي للوحدات (SI) تكافئ:',
-        options: ['kg.m/s²', 'N.s', 'Joule/m', 'kg/m.s'],
-        correctIndex: 1,
-        points: 1,
-        reference: 'صفحة ٢ - كمية التحرك',
-        topic: 'كمية التحرك'
-      },
-      {
-        id: 'mcq-3',
-        type: 'mcq',
-        text: 'عندما يتحرك جسم في مسار دائري بسرعة ثابتة المقدار، فإن اتجاه عجلة الجذب المركزية يكون:',
-        options: ['في نفس اتجاه الحركة', 'عكس اتجاه الحركة', 'عمودياً على اتجاه السرعة نحو المركز', 'مماساً للمسار الدائري'],
-        correctIndex: 2,
-        points: 1,
-        reference: 'صفحة ٥ - الحركة الدائرية',
-        topic: 'الحركة الدائرية المنتظمة'
-      },
-      {
-        id: 'mcq-4',
-        type: 'mcq',
-        text: 'النسبة بين القوة الجاذبة المركزية المؤثرة على جسمين متساويين في الكتلة يتحركان بنفس السرعة في مسارين نصف قطريهما (r) و (2r) على الترتيب هي:',
-        options: ['1 : 2', '2 : 1', '1 : 4', '4 : 1'],
-        correctIndex: 1,
-        points: 1,
-        reference: 'صفحة ٦ - تطبيقات القوة الجاذبة',
-        topic: 'القوة الجاذبة المركزية'
-      },
-      {
-        id: 'mcq-5',
-        type: 'mcq',
-        text: 'تُستخدم الوسادة الهوائية في السيارات الحديثة لتقليل قوة التصادم عن طريق:',
-        options: ['تقليل كتلة السائق', 'زيادة زمن التغير في كمية التحرك', 'تقليل السرعة الابتدائية', 'زيادة عجلة التوقف'],
-        correctIndex: 1,
-        points: 1,
-        reference: 'صفحة ٤ - تطبيقات حياتية',
-        topic: 'تطبيقات قانون نيوتن الثاني'
-      },
-      {
-        id: 'mcq-6',
-        type: 'mcq',
-        text: 'جسم كتلته 10 kg يتحرك بسرعة 5 m/s، فتكون كمية تحركه مساوية لـ:',
-        options: ['2 kg.m/s', '15 kg.m/s', '50 kg.m/s', '250 kg.m/s'],
-        correctIndex: 2,
-        points: 1,
-        reference: 'صفحة ١ - حساب كمية التحرك',
-        topic: 'كمية التحرك'
-      },
-      {
-        id: 'mcq-7',
-        type: 'mcq',
-        text: 'إذا تضاعفت السرعة المماسية لجسم يتحرك في مسار دائري منتظم مع ثبوت نصف القطر، فإن القوة الجاذبة المركزية:',
-        options: ['تقل للنصف', 'تزداد للضعف', 'تزداد لأربعة أمثالها', 'تظل ثابتة'],
-        correctIndex: 2,
-        points: 1,
-        reference: 'صفحة ٦ - العوامل المؤثرة على القوة المركزية',
-        topic: 'القوة الجاذبة المركزية'
-      },
-      {
-        id: 'mcq-8',
-        type: 'mcq',
-        text: 'حاصل ضرب القوة المحصلة المؤثرة على جسم في زمن تأثيرها (F.Δt) يساوي:',
-        options: ['العجلة', 'التغير في كمية التحرك', 'السرعة المتوسطة', 'الكتلة'],
-        correctIndex: 1,
-        points: 1,
-        reference: 'صفحة ٣ - الدفع وكمية التحرك',
-        topic: 'قانون نيوتن الثاني'
-      },
-      {
-        id: 'mcq-9',
-        type: 'mcq',
-        text: 'تكون عجلة تحرك الجسم مساوية للصفر عندما يتحرك الجسم:',
-        options: ['في مسار دائري بسرعة ثابتة', 'بسرعة منتظمة في خط مستقيم', 'تحت تأثير قوة محصلة ثابتة', 'سقوطاً حراً نحو الأرض'],
-        correctIndex: 1,
-        points: 1,
-        reference: 'صفحة ٢ - القصور الذاتي',
-        topic: 'قانون نيوتن الأول'
-      },
-      {
-        id: 'mcq-10',
-        type: 'mcq',
-        text: 'النسبة بين القوة المحصلة المؤثرة على جسم والمعدل الزمني للتغير في سرعته تساوي:',
-        options: ['كمية تحرك الجسم', 'كتلة الجسم', 'وزن الجسم', 'عجلة الجاذبية'],
-        correctIndex: 1,
-        points: 1,
-        reference: 'صفحة ٣ - الصيغة الرياضية لنيوتن الثاني',
-        topic: 'قانون نيوتن الثاني'
-      }
-    ];
-
-    const tfPool = [
-      {
-        id: 'tf-1',
-        type: 'tf',
-        text: 'كمية التحرك كمية متجهة ويكون اتجاهها دائماً في نفس اتجاه سرعة الجسم.',
-        options: ['صح', 'خطأ'],
-        correctIndex: 0,
-        points: 1,
-        reference: 'صفحة ١ - تعريف كمية التحرك',
-        topic: 'كمية التحرك'
-      },
-      {
-        id: 'tf-2',
-        type: 'tf',
-        text: 'إذا انعدمت القوة المحصلة المؤثرة على جسم متحرك فإنه يتوقف فوراً عن الحركة.',
-        options: ['صح', 'خطأ'],
-        correctIndex: 1,
-        points: 1,
-        reference: 'صفحة ٢ - القصور الذاتي',
-        topic: 'قانون نيوتن الأول'
-      },
-      {
-        id: 'tf-3',
-        type: 'tf',
-        text: 'تظل كمية تحرك جسم ساكن مساوية للصفر مهما كانت كتلته.',
-        options: ['صح', 'خطأ'],
-        correctIndex: 0,
-        points: 1,
-        reference: 'صفحة ١ - حالات كمية التحرك',
-        topic: 'كمية التحرك'
-      },
-      {
-        id: 'tf-4',
-        type: 'tf',
-        text: 'في الحركة الدائرية المنتظمة تكون السرعة الخطية ثابتة المقدار والاتجاه.',
-        options: ['صح', 'خطأ'],
-        correctIndex: 1,
-        points: 1,
-        reference: 'صفحة ٥ - خصائص الحركة الدائرية',
-        topic: 'الحركة الدائرية المنتظمة'
-      }
-    ];
-
-    const essayPool = [
-      {
-        id: 'essay-1',
-        type: 'essay',
-        text: 'علل لما يأتي: يُنصح بوضع حدود قصوى للسرعة عند المنحنيات الدائرية الخطرة على الطرق السريعة.',
-        modelAnswer: 'لأن القوة الجاذبة المركزية تتناسب طردياً مع مربع السرعة (F = mv²/r)، فعند زيادة السرعة تحتاج السيارة لقوة احتكاك أكبر للبقاء في المسار الدائري، وإذا لم تكفِ قوة الاحتكاك تنزلق السيارة خارج المسار.',
-        points: 2,
-        reference: 'صفحة ٧ - استنتاجات الدرس',
-        topic: 'الحركة الدائرية المنتظمة'
-      },
-      {
-        id: 'essay-2',
-        type: 'essay',
-        text: 'مسألة تطبيقية: أثرت قوة محصلة مقدارها 200 N على جسم ساكن كتلته 50 kg لمدة 4 ثوانٍ. احسب: (أ) العجلة التي يتحرك بها الجسم. (ب) كمية تحرك الجسم في نهاية الثانية الرابعة.',
-        modelAnswer: '(أ) العجلة: a = F / m = 200 / 50 = 4 m/s².\n(ب) السرعة النهائية: vf = vi + at = 0 + (4 × 4) = 16 m/s، إذن كمية التحرك: p = m × vf = 50 × 16 = 800 kg.m/s.',
-        points: 3,
-        reference: 'صفحة ٨ - مسائل محلولة',
-        topic: 'حسابات كمية التحرك والعجلة'
-      },
-      {
-        id: 'essay-3',
-        type: 'essay',
-        text: 'ما النتائج المترتبة على: سقوط بيضة على وسادة لينة مقارنة بسقوطها على أرض صلبة من نفس الارتفاع؟',
-        modelAnswer: 'عند السقوط على الوسادة اللينة يزداد زمن التغير في كمية التحرك (Δt)، فتقل قوة التصادم المؤثرة عليها تبعاً للعلاقة (F = Δp / Δt) فلا تنكسر.',
-        points: 2,
-        reference: 'صفحة ٤ - تطبيقات حياتية',
-        topic: 'تطبيقات قانون نيوتن الثاني'
-      }
-    ];
-
-    const totalQ = Math.max(5, Math.min(60, Number(questionCount) || Number(customConfig?.totalQuestions) || 10));
-    let mcqCount = 5;
-    let tfCount = 2;
-    let essayCount = 3;
-
-    if (preset === 'quick_quiz') {
-      mcqCount = totalQ;
-      tfCount = 0;
-      essayCount = 0;
-    } else if (preset === 'monthly_exam') {
-      mcqCount = Math.round(totalQ * 0.5);
-      tfCount = Math.round(totalQ * 0.2);
-      essayCount = Math.max(0, totalQ - mcqCount - tfCount);
-    } else if (preset === 'auto_grade') {
-      mcqCount = Math.round(totalQ * 0.7);
-      tfCount = Math.max(0, totalQ - mcqCount);
-      essayCount = 0;
-    } else if (preset === 'top_students') {
-      mcqCount = Math.round(totalQ * 0.6);
-      tfCount = 0;
-      essayCount = Math.max(0, totalQ - mcqCount);
-    } else if (preset === 'custom') {
-      const mPct = Number(customConfig?.mcqPct ?? 60);
-      const tPct = Number(customConfig?.tfPct ?? 20);
-      const ePct = Number(customConfig?.essayPct ?? 20);
-      const sumPct = Math.max(1, mPct + tPct + ePct);
-      mcqCount = Math.round((mPct / sumPct) * totalQ);
-      tfCount = Math.round((tPct / sumPct) * totalQ);
-      essayCount = Math.max(0, totalQ - mcqCount - tfCount);
-    }
-
-    const expandPool = (pool, count, prefix) =>
-      Array.from({ length: count }, (_, idx) => {
-        const base = pool[idx % pool.length];
-        const cycle = Math.floor(idx / pool.length);
-        return {
-          ...base,
-          id: `${prefix}-${idx + 1}`,
-          text: cycle === 0 ? base.text : `${base.text} (تطبيق إضافي ${cycle + 1})`
-        };
-      });
-
-    const selectedQuestions = [
-      ...expandPool(mcqPool, mcqCount, 'mcq'),
-      ...expandPool(tfPool, tfCount, 'tf'),
-      ...expandPool(essayPool, essayCount, 'essay')
-    ];
-
-    const modelLetters = ['أ', 'ب', 'ج'].slice(0, variantsCount);
-    const variants = {};
-
-    modelLetters.forEach((letter, vIdx) => {
-      const objective = selectedQuestions.filter(q => q.type !== 'essay');
-      const essays = selectedQuestions.filter(q => q.type === 'essay');
-
-      const rotatedObj = objective.length > 0
-        ? objective.map((_, idx) => objective[(idx + vIdx * 2) % objective.length])
-        : [];
-      const rotatedEssay = essays.length > 0
-        ? essays.map((_, idx) => essays[(idx + vIdx) % essays.length])
-        : [];
-
-      const processedObj = rotatedObj.map((q, qIdx) => {
-        if (q.type === 'tf') {
-          return { ...q, displayNumber: qIdx + 1 };
-        }
-        const indexedOptions = q.options.map((opt, i) => ({ opt, isCorrect: i === q.correctIndex }));
-        if (vIdx > 0) {
-          const shift = (vIdx + qIdx) % indexedOptions.length;
-          const shifted = [
-            ...indexedOptions.slice(shift),
-            ...indexedOptions.slice(0, shift)
-          ];
-          return {
-            ...q,
-            displayNumber: qIdx + 1,
-            options: shifted.map(o => o.opt),
-            correctIndex: shifted.findIndex(o => o.isCorrect)
-          };
-        }
-        return { ...q, displayNumber: qIdx + 1 };
-      });
-
-      const processedEssay = rotatedEssay.map((q, eIdx) => ({
-        ...q,
-        displayNumber: processedObj.length + eIdx + 1
-      }));
-
-      variants[letter] = {
-        modelLetter: letter,
-        objectiveQuestions: processedObj,
-        essayQuestions: processedEssay,
-        totalObjectivePoints: processedObj.reduce((acc, q) => acc + q.points, 0),
-        totalEssayPoints: processedEssay.reduce((acc, q) => acc + q.points, 0),
-      };
-    });
-
-    const examId = String(Math.floor(400 + Math.random() * 599));
-    return {
-      id: examId,
-      title: examTitle || 'اختبار شامل على كمية التحرك وقانون نيوتن الثاني',
-      gradeLevel: gradeLevel || 'الصف الأول الثانوي',
-      createdAt: new Date().toLocaleDateString('ar-EG'),
-      isLocked: false,
-      pinCode: '1234',
-      presetUsed: preset,
-      sourceExcerpt: sourceText ? sourceText.slice(0, 140) + '...' : 'ملف الدرس: الفصل الأول - الباب الثاني',
-      variants
-    };
-  },
-
-  async gradeSubmissionServerSide({ exam, modelLetter, answersMap, studentName, studentCode, mode }) {
-    await new Promise(resolve => setTimeout(resolve, 350));
-    const variant = exam.variants[modelLetter] || exam.variants['أ'];
-    let objectiveEarned = 0;
-    const missedTopics = [];
-
-    variant.objectiveQuestions.forEach((q) => {
-      const selectedIdx = answersMap[q.id];
-      if (selectedIdx === q.correctIndex) {
-        objectiveEarned += q.points;
-      } else {
-        missedTopics.push(q.topic || `سؤال ${q.displayNumber}`);
-      }
-    });
-
-    const uniqueWeakTopics = Array.from(new Set(missedTopics));
-    return {
-      id: `sub-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-      examId: exam.id,
-      studentName: studentName.trim(),
-      studentCode: studentCode.trim() || `STD-${Math.floor(100 + Math.random() * 899)}`,
-      modelLetter,
-      objectiveScore: objectiveEarned,
-      maxObjectiveScore: variant.totalObjectivePoints,
-      essayScore: 0,
-      maxEssayScore: variant.totalEssayPoints,
-      weakTopics: uniqueWeakTopics,
-      mode,
-      submittedAt: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })
-    };
-  }
-};
 
 // ============================================================================
 // 4. INITIAL SAMPLE EXAM & GRADEBOOK DATA
@@ -2017,7 +1691,9 @@ function ExamGeneratorWizardView({
     try {
       const effectiveCount = plan === 'free' ? Math.min(15, questionCount) : questionCount;
       const created = await MuEenBackendService.generateExamFromSource({
-        sourceText: uploadedFile ? `محتوى مستخرج من: ${uploadedFile.name}\n${sourceText}` : sourceText,
+        sourceText,
+        uploadedFile,
+        subject: teacherProfile.subject,
         preset,
         customConfig: { ...customConfig, totalQuestions: effectiveCount },
         questionCount: effectiveCount,
@@ -2028,7 +1704,7 @@ function ExamGeneratorWizardView({
       onExamCreated(created);
       setPreviewModel('أ');
     } catch (err) {
-      showToast('حدث خطأ أثناء توليد الأسئلة', 'error');
+      showToast(err?.message || 'حدث خطأ أثناء توليد الأسئلة', 'error');
     } finally {
       setIsGenerating(false);
     }
