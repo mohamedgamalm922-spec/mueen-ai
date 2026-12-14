@@ -629,20 +629,28 @@ export default function App() {
     }
   };
 
-  // Save teacher branding profile to Supabase 'teachers' table
+  // Save teacher branding profile to Supabase 'teachers' table (auto-creates row if missing)
   const saveTeacherBrandingToCloud = async () => {
     if (!authUser?.id) return;
+    const cleanEmail = (authUser.email || '').trim().toLowerCase();
+    const isOwnerEmail = cleanEmail === OWNER_ADMIN_EMAIL;
+
     const { error } = await supabase
       .from('teachers')
-      .update({
-        full_name: teacherProfile.name,
-        subject: teacherProfile.subject,
-        center_name: teacherProfile.centerName,
-        phone: teacherProfile.phone,
-        logo_url: teacherProfile.logoDataUrl,
-        header_style: teacherProfile.headerStyle
-      })
-      .eq('id', authUser.id);
+      .upsert(
+        {
+          id: authUser.id,
+          email: cleanEmail,
+          full_name: teacherProfile.name || authUser.name || cleanEmail.split('@')[0],
+          subject: teacherProfile.subject || authUser.subject || '',
+          center_name: teacherProfile.centerName || '',
+          phone: teacherProfile.phone || '',
+          logo_url: teacherProfile.logoDataUrl || '',
+          header_style: teacherProfile.headerStyle || 'modern',
+          ...(isOwnerEmail ? { is_admin: true } : {})
+        },
+        { onConflict: 'id' }
+      );
 
     if (error) {
       showToast('حدث خطأ أثناء حفظ البيانات في السحابة: ' + error.message, 'error');
