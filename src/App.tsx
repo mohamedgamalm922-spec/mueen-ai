@@ -1,20 +1,21 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { createClient } from '@supabase/supabase-js';
 import {
   BookOpen, FileText, QrCode, CheckCircle2, Sparkles, ShieldCheck,
   Printer, Download, Award, Upload, Image as ImageIcon,
   Lock, Send, ChevronLeft, ArrowRight, KeyRound,
   Plus, RefreshCw, AlertCircle, Check, X,
   GraduationCap, LayoutTemplate, FileSpreadsheet, Zap,
-  LogIn, LogOut, UserPlus, Menu, Copy, Shield, MessageSquarePlus, Trophy
+  LogIn, LogOut, UserPlus, Menu, MessageSquarePlus, Trophy
 } from 'lucide-react';
-import { MuEenBackendService } from './ai';
-import {
-  hasDeviceClaimedFreeTrial,
-  markDeviceFreeTrialClaimed,
-  compressLogoImage,
-  exportBackupJson,
-  importBackupJson
-} from './storageProtection';
+import { compressLogoImage } from './storageProtection';
+
+// ============================================================================
+// 0. SUPABASE CLIENT INITIALIZATION
+// ============================================================================
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || '';
+const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 // ============================================================================
 // 1. CLIENT-SIDE UTILITIES: FULL-SCREEN & WHITE INPUTS RESET, SCRIPTS & PDF
@@ -103,7 +104,7 @@ function useExternalScripts() {
       document.head.appendChild(style);
     }
 
-    const loadScript = (id, src, key) => {
+    const loadScript = (id: string, src: string, key: 'docx' | 'xlsx') => {
       if (document.getElementById(id)) {
         setLoaded(prev => ({ ...prev, [key]: true }));
         return;
@@ -124,7 +125,7 @@ function useExternalScripts() {
   return loaded;
 }
 
-async function countPdfPagesInBrowser(file) {
+async function countPdfPagesInBrowser(file: File) {
   const arrayBuffer = await file.arrayBuffer();
   const bytes = new Uint8Array(arrayBuffer);
 
@@ -152,87 +153,116 @@ async function countPdfPagesInBrowser(file) {
   return 1;
 }
 
+async function extractReadableContentFromFile(file: File): Promise<string> {
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.txt') || name.endsWith('.md')) {
+    return await file.text();
+  }
+  const buffer = await file.arrayBuffer();
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+  const raw = decoder.decode(new Uint8Array(buffer));
+  const cleaned = raw
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[^\u0600-\u06FFa-zA-Z0-9\s.,؟?!:;()\-+/=%]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.slice(0, 28000);
+}
+
 // ============================================================================
-// 2. PLAN LIMITS & SINGLE-USE EMAIL-BOUND ACTIVATION CODE ENGINE
+// 2. PLAN LIMITS & SERVER-SIDE EXAM VARIANT BUILDER
 // ============================================================================
-const PLAN_LIMITS = {
-  free: { maxExams: 2, label: 'التجربة المجانية', shortBadge: 'مجاني' },
+const PLAN_LIMITS: Record<string, { maxExams: number; label: string; shortBadge: string }> = {
+  free: { maxExams: 3, label: 'التجربة المجانية', shortBadge: 'مجاني' },
   monthly: { maxExams: 35, label: 'الباقة الشهرية Pro', shortBadge: 'Pro شهري' },
   term: { maxExams: 150, label: 'باقة الترم (٤ شهور)', shortBadge: 'Pro ترم' }
 };
 
-const SECRET_SIGN_SALT = 'MUEEN_EG_2026_01068309704_SECURE';
-const OWNER_ADMIN_PIN = '01068309704';
-
-function computeSignatureHash(str) {
-  let h1 = 0xdeadbeef;
-  let h2 = 0x41c6ce57;
-  for (let i = 0; i < str.length; i++) {
-    const ch = str.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
+function shuffleArray<T>(arr: T[]): T[] {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
   }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36).toUpperCase();
+  return copy;
 }
 
-function generateSingleUseActivationCode(subscriberEmail, planType) {
-  const cleanEmail = String(subscriberEmail || '').trim().toLowerCase();
-  const planCode = planType === 'term' ? 'TRM' : 'PRO';
-  const days = planType === 'term' ? 120 : 30;
-  const nonce = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
-  const rawPayload = `${planCode}|${days}|${nonce}|${cleanEmail}`;
-  const sig = computeSignatureHash(`${rawPayload}|${SECRET_SIGN_SALT}`).slice(0, 8);
-  return `MN-${planCode}-${days}-${nonce}-${sig}`;
-}
+function buildVariantsFromBaseQuestions(baseData: any, variantsCount: number) {
+  const letters = ['أ', 'ب', 'ج'].slice(0, Math.max(1, Math.min(3, variantsCount)));
+  const rawObjective = Array.isArray(baseData.objectiveQuestions) ? baseData.objectiveQuestions : [];
+  const rawEssay = Array.isArray(baseData.essayQuestions) ? baseData.essayQuestions : [];
 
-function verifySingleUseActivationCode(rawCode, currentTeacherEmail) {
-  const cleanCode = String(rawCode || '').trim().toUpperCase();
-  const parts = cleanCode.split('-');
-  if (parts.length !== 5 || parts[0] !== 'MN') {
-    return { valid: false, error: 'صيغة كود التفعيل غير صحيحة. تأكد من نسخ الكود بالكامل كما وصلك على واتساب.' };
-  }
+  const variants: Record<string, any> = {};
 
-  const [, planCode, daysStr, nonce, providedSig] = parts;
-  const days = parseInt(daysStr, 10);
-  if (!['PRO', 'TRM'].includes(planCode) || Number.isNaN(days) || !nonce || !providedSig) {
-    return { valid: false, error: 'كود التفعيل غير صالح.' };
-  }
+  letters.forEach((letter, vIdx) => {
+    const orderedObj = vIdx === 0 ? rawObjective : shuffleArray(rawObjective);
+    const objectiveQuestions = orderedObj.map((q: any, idx: number) => {
+      const opts = Array.isArray(q.options) ? [...q.options] : ['صواب', 'خطأ'];
+      let correctIdx = typeof q.correctIndex === 'number' ? q.correctIndex : 0;
 
-  const cleanEmail = String(currentTeacherEmail || '').trim().toLowerCase();
-  const expectedSig = computeSignatureHash(`${planCode}|${days}|${nonce}|${cleanEmail}|${SECRET_SIGN_SALT}`).slice(0, 8);
+      if (vIdx > 0 && q.type !== 'tf' && opts.length > 2) {
+        const correctText = opts[correctIdx];
+        const shuffledOpts = shuffleArray(opts);
+        correctIdx = Math.max(0, shuffledOpts.indexOf(correctText));
+        return {
+          id: `${letter}_obj_${idx + 1}`,
+          displayNumber: idx + 1,
+          text: q.text,
+          type: q.type || 'mcq',
+          options: shuffledOpts,
+          correctIndex: correctIdx,
+          points: Number(q.points) || 1,
+          reference: q.reference || 'المصدر المرفق',
+          topic: q.topic || 'الدرس المحدد'
+        };
+      }
 
-  if (providedSig !== expectedSig) {
-    return {
-      valid: false,
-      error: 'هذا الكود غير مخصص لهذا البريد الإلكتروني! تأكد من تسجيل الدخول بنفس الإيميل الذي أرسلته على واتساب.'
+      return {
+        id: `${letter}_obj_${idx + 1}`,
+        displayNumber: idx + 1,
+        text: q.text,
+        type: q.type || 'mcq',
+        options: opts,
+        correctIndex: correctIdx,
+        points: Number(q.points) || 1,
+        reference: q.reference || 'المصدر المرفق',
+        topic: q.topic || 'الدرس المحدد'
+      };
+    });
+
+    const orderedEssay = vIdx === 0 ? rawEssay : shuffleArray(rawEssay);
+    const essayQuestions = orderedEssay.map((eq: any, idx: number) => ({
+      id: `${letter}_ess_${idx + 1}`,
+      displayNumber: objectiveQuestions.length + idx + 1,
+      text: eq.text,
+      points: Number(eq.points) || 2,
+      modelAnswer: eq.modelAnswer || ''
+    }));
+
+    const totalObjectivePoints = objectiveQuestions.reduce((sum: number, q: any) => sum + (q.points || 1), 0);
+    const totalEssayPoints = essayQuestions.reduce((sum: number, q: any) => sum + (q.points || 2), 0);
+
+    variants[letter] = {
+      modelLetter: letter,
+      objectiveQuestions,
+      essayQuestions,
+      totalObjectivePoints,
+      totalEssayPoints
     };
-  }
+  });
 
-  const plan = planCode === 'TRM' ? 'term' : 'monthly';
-  const label = plan === 'term' ? 'باقة الترم ٤ شهور (١٥٠ امتحان)' : 'الباقة الشهرية Pro (٣٥ امتحان)';
-  const expiresAt = Date.now() + days * 24 * 60 * 60 * 1000;
-
-  return {
-    valid: true,
-    nonce,
-    plan,
-    days,
-    label,
-    expiresAt
-  };
+  return variants;
 }
 
 // ============================================================================
 // 3. CRISP SVG QR CODE GENERATOR
 // ============================================================================
-function ExamQrCode({ value, size = 84 }) {
+function ExamQrCode({ value, size = 84 }: { value: string; size?: number }) {
   const matrix = useMemo(() => {
     const dim = 21;
     const grid = Array.from({ length: dim }, () => Array(dim).fill(false));
 
-    const drawFinder = (r0, c0) => {
+    const drawFinder = (r0: number, c0: number) => {
       for (let r = 0; r < 7; r++) {
         for (let c = 0; c < 7; c++) {
           const isBorder = r === 0 || r === 6 || c === 0 || c === 6;
@@ -294,182 +324,242 @@ function ExamQrCode({ value, size = 84 }) {
 }
 
 // ============================================================================
-// 4. MAIN APPLICATION COMPONENT
+// 4. MAIN APPLICATION COMPONENT (CLOUD-SYNCED WITH SUPABASE)
 // ============================================================================
-const STORAGE_KEYS = {
-  AUTH_USER: 'mueen_auth_teacher_v4',
-  REGISTERED_USERS: 'mueen_registered_teachers_v4',
-  BRANDING: 'mueen_teacher_branding_v4',
-  EXAM_USAGE: 'mueen_exam_usage_counts_v4',
-  REDEEMED_NONCES: 'mueen_redeemed_code_nonces_v4',
-  SAVED_EXAMS: 'mueen_saved_exams_v4',
-  SAVED_SUBMISSIONS: 'mueen_saved_submissions_v4'
-};
-
 export default function App() {
   useExternalScripts();
 
-  const [authUser, setAuthUser] = useState(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.AUTH_USER);
-      if (!saved) return null;
-      const parsed = JSON.parse(saved);
-      if (parsed.plan !== 'free' && parsed.planExpiresAt && Date.now() > parsed.planExpiresAt) {
-        const expiredUser = { ...parsed, plan: 'free', planExpiresAt: null };
-        localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(expiredUser));
-        return expiredUser;
-      }
-      return parsed;
-    } catch {
-      return null;
-    }
-  });
-
+  const [authUser, setAuthUser] = useState<any>(null);
+  const [isLoadingSession, setIsLoadingSession] = useState(true);
   const [activeTab, setActiveTab] = useState('landing');
-  const [navHistory, setNavHistory] = useState([]);
+  const [navHistory, setNavHistory] = useState<string[]>([]);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
-  const [adminTapCount, setAdminTapCount] = useState(0);
-  const [showAdminModal, setShowAdminModal] = useState(false);
-
-  const [toast, setToast] = useState(null);
-  const showToast = (message, type = 'success') => {
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const showToast = useCallback((message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 5000);
-  };
+  }, []);
 
-  const [plan, setPlan] = useState(() => authUser?.plan || 'free');
-  const [checkoutPlan, setCheckoutPlan] = useState(null);
+  const [plan, setPlan] = useState<string>('free');
+  const [examsLimit, setExamsLimit] = useState<number>(3);
+  const [userExamsCreatedCount, setUserExamsCreatedCount] = useState<number>(0);
+  const [checkoutPlan, setCheckoutPlan] = useState<any>(null);
 
-  useEffect(() => {
-    if (authUser) {
-      if (authUser.plan !== 'free' && authUser.planExpiresAt && Date.now() > authUser.planExpiresAt) {
-        setPlan('free');
-        showToast('انتهت مدة اشتراكك. تم تحويل الحساب للباقة المجانية، يرجى التجديد للمتابعة.', 'error');
-      } else {
-        setPlan(authUser.plan || 'free');
-      }
-    } else {
-      setPlan('free');
-    }
-  }, [authUser]);
-
-  // Usage counter per user email (reset upon new paid subscription activation)
-  const [usageMap, setUsageMap] = useState(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEYS.EXAM_USAGE);
-      return raw ? JSON.parse(raw) : {};
-    } catch {
-      return {};
-    }
+  const [teacherProfile, setTeacherProfile] = useState({
+    title: 'أستاذ',
+    name: '',
+    subject: '',
+    gradeLevels: '',
+    phone: '',
+    centerName: '',
+    logoDataUrl: '',
+    headerStyle: 'modern'
   });
 
-  const userExamsCreatedCount = useMemo(() => {
-    if (!authUser?.email) return 0;
-    return usageMap[authUser.email] || 0;
-  }, [usageMap, authUser]);
+  const [exams, setExams] = useState<any[]>([]);
+  const [selectedExamId, setSelectedExamId] = useState<string | null>(null);
+  const [submissions, setSubmissions] = useState<any[]>([]);
 
-  const currentPlanMaxExams = PLAN_LIMITS[plan]?.maxExams || 2;
+  // Fetch teacher cloud profile, exams, and submissions from Supabase
+  const loadTeacherCloudData = useCallback(async (userId: string, userEmail: string, meta?: any) => {
+    try {
+      let { data: teacherRow, error } = await supabase
+        .from('teachers')
+        .select('*')
+        .eq('id', userId)
+        .single();
+
+      if (error || !teacherRow) {
+        const newProfile = {
+          id: userId,
+          email: userEmail,
+          full_name: meta?.full_name || userEmail.split('@')[0],
+          subject: meta?.subject || '',
+          plan: 'free',
+          exams_created_count: 0,
+          exams_limit: 3
+        };
+        const { data: inserted } = await supabase
+          .from('teachers')
+          .insert(newProfile)
+          .select()
+          .single();
+        teacherRow = inserted || newProfile;
+      }
+
+      const isExpired =
+        teacherRow.plan !== 'free' &&
+        teacherRow.plan_expires_at &&
+        new Date(teacherRow.plan_expires_at) < new Date();
+
+      const activePlan = isExpired ? 'free' : (teacherRow.plan || 'free');
+      const activeLimit = isExpired ? 3 : (teacherRow.exams_limit || PLAN_LIMITS[activePlan]?.maxExams || 3);
+
+      setPlan(activePlan);
+      setExamsLimit(activeLimit);
+      setUserExamsCreatedCount(teacherRow.exams_created_count || 0);
+
+      setAuthUser({
+        id: userId,
+        email: teacherRow.email || userEmail,
+        name: teacherRow.full_name,
+        subject: teacherRow.subject,
+        plan: activePlan,
+        planExpiresAt: teacherRow.plan_expires_at
+      });
+
+      setTeacherProfile(prev => ({
+        ...prev,
+        name: teacherRow.full_name || prev.name,
+        subject: teacherRow.subject || prev.subject,
+        centerName: teacherRow.center_name || '',
+        phone: teacherRow.phone || '',
+        logoDataUrl: teacherRow.logo_url || '',
+        headerStyle: teacherRow.header_style || 'modern'
+      }));
+
+      // Load saved exams from Supabase
+      const { data: cloudExams } = await supabase
+        .from('exams')
+        .select('*')
+        .eq('teacher_id', userId)
+        .order('created_at', { ascending: false });
+
+      if (cloudExams) {
+        const mappedExams = cloudExams.map((ex: any) => ({
+          id: ex.id,
+          title: ex.title,
+          gradeLevel: ex.grade_level,
+          preset: ex.preset_used,
+          variants: ex.variants,
+          createdAt: ex.created_at
+        }));
+        setExams(mappedExams);
+
+        if (mappedExams.length > 0) {
+          const examIds = mappedExams.map((e: any) => e.id);
+          const { data: cloudSubs } = await supabase
+            .from('submissions')
+            .select('*')
+            .in('exam_id', examIds)
+            .order('submitted_at', { ascending: false });
+
+          if (cloudSubs) {
+            setSubmissions(
+              cloudSubs.map((s: any) => ({
+                id: s.id,
+                examId: s.exam_id,
+                studentName: s.student_name,
+                parentPhone: s.student_code || '',
+                modelLetter: s.model_letter,
+                objectiveScore: Number(s.objective_score) || 0,
+                maxObjectiveScore: Number(s.max_objective_score) || 0,
+                essayScore: Number(s.essay_score) || 0,
+                maxEssayScore: Number(s.max_essay_score) || 0,
+                weakTopics: s.weak_topics || [],
+                submittedAt: new Date(s.submitted_at).toLocaleTimeString('ar-EG', {
+                  hour: '2-digit',
+                  minute: '2-digit'
+                })
+              }))
+            );
+          }
+        }
+      }
+    } catch (err) {
+      console.error('Cloud load error:', err);
+    } finally {
+      setIsLoadingSession(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session?.user) {
+        loadTeacherCloudData(session.user.id, session.user.email || '', session.user.user_metadata);
+      } else {
+        setIsLoadingSession(false);
+      }
+    });
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        loadTeacherCloudData(session.user.id, session.user.email || '', session.user.user_metadata);
+      } else {
+        setAuthUser(null);
+        setPlan('free');
+        setExams([]);
+        setSubmissions([]);
+      }
+    });
+
+    return () => {
+      authListener.subscription.unsubscribe();
+    };
+  }, [loadTeacherCloudData]);
+
+  const currentPlanMaxExams = examsLimit || PLAN_LIMITS[plan]?.maxExams || 3;
   const remainingExamsCount = Math.max(0, currentPlanMaxExams - userExamsCreatedCount);
 
-  const incrementUserExamCount = () => {
-    if (!authUser?.email) return;
-    setUsageMap(prev => {
-      const next = { ...prev, [authUser.email]: (prev[authUser.email] || 0) + 1 };
-      try {
-        localStorage.setItem(STORAGE_KEYS.EXAM_USAGE, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
-  };
-
-  const handleActivatePlanByCode = (rawCode) => {
-    if (!authUser?.email) {
+  // SERVER-SIDE ACTIVATION CODE VERIFICATION (via Supabase Edge Function 'verify-code')
+  const handleActivatePlanByCode = async (rawCode: string) => {
+    if (!authUser?.id) {
       showToast('يرجى تسجيل الدخول إلى حسابك أولاً قبل إدخال كود التفعيل.', 'error');
       return false;
     }
 
-    const result = verifySingleUseActivationCode(rawCode, authUser.email);
-    if (!result.valid) {
-      showToast(result.error, 'error');
-      return false;
-    }
-
-    let redeemedList = [];
-    try {
-      const rawRedeemed = localStorage.getItem(STORAGE_KEYS.REDEEMED_NONCES);
-      redeemedList = rawRedeemed ? JSON.parse(rawRedeemed) : [];
-    } catch {}
-
-    if (redeemedList.includes(result.nonce)) {
-      showToast('هذا الكود تم استخدامه مسبقاً! كل كود تفعيل صالح للاستخدام مرة واحدة فقط.', 'error');
+    const cleanCode = rawCode.trim().toUpperCase();
+    if (!cleanCode) {
+      showToast('يرجى إدخال كود التفعيل أولاً.', 'error');
       return false;
     }
 
     try {
-      localStorage.setItem(STORAGE_KEYS.REDEEMED_NONCES, JSON.stringify([...redeemedList, result.nonce]));
-    } catch {}
+      const { data, error } = await supabase.functions.invoke('verify-code', {
+        body: { code: cleanCode }
+      });
 
-    // Reset exam usage counter for the new paid period (35 for monthly, 150 for term)
-    setUsageMap(prev => {
-      const next = { ...prev, [authUser.email]: 0 };
-      try {
-        localStorage.setItem(STORAGE_KEYS.EXAM_USAGE, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
+      if (error || data?.error) {
+        showToast(data?.error || error?.message || 'كود التفعيل غير صحيح أو مستخدم من قبل.', 'error');
+        return false;
+      }
 
-    setPlan(result.plan);
-    const updatedUser = {
-      ...authUser,
-      plan: result.plan,
-      planExpiresAt: result.expiresAt
-    };
-    setAuthUser(updatedUser);
-
-    try {
-      localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(updatedUser));
-      const rawList = localStorage.getItem(STORAGE_KEYS.REGISTERED_USERS);
-      const list = rawList ? JSON.parse(rawList) : [];
-      const updatedList = list.map(u =>
-        u.email === authUser.email ? { ...u, plan: result.plan, planExpiresAt: result.expiresAt } : u
-      );
-      localStorage.setItem(STORAGE_KEYS.REGISTERED_USERS, JSON.stringify(updatedList));
-    } catch {}
-
-    setCheckoutPlan(null);
-    showToast(`تم تفعيل اشتراكك بنجاح: ${result.label} لمدة ${result.days} يوماً!`);
-    return true;
+      await loadTeacherCloudData(authUser.id, authUser.email);
+      setCheckoutPlan(null);
+      const planLabel = data.plan === 'term' ? 'باقة الترم (٤ شهور)' : 'الباقة الشهرية Pro';
+      showToast(`تم تفعيل اشتراكك بنجاح: ${planLabel}!`);
+      return true;
+    } catch {
+      showToast('حدث خطأ أثناء الاتصال بالسيرفر للتحقق من الكود.', 'error');
+      return false;
+    }
   };
 
-  const [teacherProfile, setTeacherProfile] = useState(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.BRANDING);
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return {
-      title: 'أستاذ',
-      name: '',
-      subject: '',
-      gradeLevels: '',
-      phone: '',
-      centerName: '',
-      logoDataUrl: '',
-      headerStyle: 'modern'
-    };
-  });
+  // Save teacher branding profile to Supabase 'teachers' table
+  const saveTeacherBrandingToCloud = async () => {
+    if (!authUser?.id) return;
+    const { error } = await supabase
+      .from('teachers')
+      .update({
+        full_name: teacherProfile.name,
+        subject: teacherProfile.subject,
+        center_name: teacherProfile.centerName,
+        phone: teacherProfile.phone,
+        logo_url: teacherProfile.logoDataUrl,
+        header_style: teacherProfile.headerStyle
+      })
+      .eq('id', authUser.id);
 
-  const updateTeacherProfile = (updater) => {
-    setTeacherProfile(prev => {
-      const next = typeof updater === 'function' ? updater(prev) : updater;
-      try {
-        localStorage.setItem(STORAGE_KEYS.BRANDING, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
+    if (error) {
+      showToast('حدث خطأ أثناء حفظ البيانات في السحابة: ' + error.message, 'error');
+      return;
+    }
+    showToast('تم حفظ بيانات المدرس في السحابة بنجاح! ستظهر تلقائياً في كل امتحان.');
+    navigateTo('generator', true);
   };
 
-  const navigateTo = (targetTab, isProtected = false) => {
+  const navigateTo = (targetTab: string, isProtected = false) => {
     setIsDrawerOpen(false);
     if (isProtected && !authUser) {
       setNavHistory(prev => [...prev, activeTab]);
@@ -494,136 +584,86 @@ export default function App() {
     }
   };
 
-  const handleAuthSuccess = (userObj, isTrialBlockedOnDevice = false) => {
-    setAuthUser(userObj);
-    try {
-      localStorage.setItem(STORAGE_KEYS.AUTH_USER, JSON.stringify(userObj));
-      const rawUsage = localStorage.getItem(STORAGE_KEYS.EXAM_USAGE);
-      if (rawUsage) {
-        setUsageMap(JSON.parse(rawUsage));
-      }
-    } catch {}
-
-    updateTeacherProfile(prev => ({
-      ...prev,
-      name: userObj.name || prev.name,
-      subject: userObj.subject || prev.subject
-    }));
-
-    if (isTrialBlockedOnDevice) {
-      showToast(
-        'تم إنشاء حسابك بنجاح! نظراً لاستهلاك التجربة المجانية مسبقاً على هذا الجهاز، يرجى إدخال كود التفعيل للمتابعة.',
-        'error'
-      );
-      setCheckoutPlan({
-        name: 'الباقة الشهرية Pro',
-        price: '200 جنيه / شهر',
-        reason: 'تم استخدام الباقة المجانية مسبقاً على هذا المتصفح. أدخل كود التفعيل لتفعيل حسابك الجديد.'
-      });
-    } else {
-      showToast(`أهلاً بك يا ${userObj.name || 'أستاذنا الفاضل'}! تم تسجيل دخولك بنجاح.`);
-    }
-
-    setNavHistory([]);
-    setActiveTab('landing');
-  };
-
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
     setAuthUser(null);
     setIsDrawerOpen(false);
     setNavHistory([]);
-    try {
-      localStorage.removeItem(STORAGE_KEYS.AUTH_USER);
-    } catch {}
     setActiveTab('landing');
     showToast('تم تسجيل الخروج بنجاح.');
   };
 
-  // PERSISTENT EXAMS IN LOCALSTORAGE (PER TEACHER EMAIL)
-  const [allExamsMap, setAllExamsMap] = useState(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEYS.SAVED_EXAMS);
-      return raw ? JSON.parse(raw) : {};
-    } catch {
-      return {};
-    }
-  });
+  const addExamForCurrentUser = async (newExam: any) => {
+    if (!authUser?.id) return;
+    setExams(prev => [newExam, ...prev]);
+    setUserExamsCreatedCount(prev => prev + 1);
 
-  const exams = useMemo(() => {
-    if (!authUser?.email) return [];
-    return allExamsMap[authUser.email] || [];
-  }, [allExamsMap, authUser]);
-
-  const addExamForCurrentUser = (newExam) => {
-    if (!authUser?.email) return;
-    setAllExamsMap(prev => {
-      const userList = prev[authUser.email] || [];
-      const next = { ...prev, [authUser.email]: [newExam, ...userList] };
-      try {
-        localStorage.setItem(STORAGE_KEYS.SAVED_EXAMS, JSON.stringify(next));
-      } catch {}
-      return next;
+    await supabase.from('exams').insert({
+      id: newExam.id,
+      teacher_id: authUser.id,
+      title: newExam.title,
+      grade_level: newExam.gradeLevel,
+      preset_used: newExam.preset,
+      variants: newExam.variants
     });
   };
-
-  const [selectedExamId, setSelectedExamId] = useState(null);
 
   const currentExam = useMemo(
     () => exams.find(e => e.id === selectedExamId) || exams[0] || null,
     [exams, selectedExamId]
   );
 
-  // PERSISTENT SUBMISSIONS IN LOCALSTORAGE (PER TEACHER EMAIL)
-  const [allSubmissionsMap, setAllSubmissionsMap] = useState(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEYS.SAVED_SUBMISSIONS);
-      return raw ? JSON.parse(raw) : {};
-    } catch {
-      return {};
-    }
-  });
-
-  const submissions = useMemo(() => {
-    if (!authUser?.email) return [];
-    return allSubmissionsMap[authUser.email] || [];
-  }, [allSubmissionsMap, authUser]);
-
   const examSubmissions = useMemo(
     () => (currentExam ? submissions.filter(s => s.examId === currentExam.id) : []),
     [submissions, currentExam]
   );
 
-  const handleAddSubmission = (newSub) => {
-    if (!authUser?.email) return false;
+  const handleAddSubmission = async (newSub: any) => {
+    if (!authUser?.id) return false;
     if (plan === 'free' && examSubmissions.length >= 15) {
       showToast('وصلت للحد الأقصى للتصحيح في الباقة المجانية (١٥ طالب). قم بالترقية للتصحيح غير المحدود!', 'error');
       setCheckoutPlan({ name: 'الباقة الشهرية Pro', price: '200 جنيه / شهر' });
       return false;
     }
-    setAllSubmissionsMap(prev => {
-      const userSubs = prev[authUser.email] || [];
-      const next = { ...prev, [authUser.email]: [newSub, ...userSubs] };
-      try {
-        localStorage.setItem(STORAGE_KEYS.SAVED_SUBMISSIONS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
+
+    const { data: inserted, error } = await supabase
+      .from('submissions')
+      .insert({
+        exam_id: newSub.examId,
+        student_name: newSub.studentName,
+        student_code: newSub.parentPhone || '',
+        model_letter: newSub.modelLetter,
+        objective_score: newSub.objectiveScore,
+        max_objective_score: newSub.maxObjectiveScore,
+        essay_score: newSub.essayScore,
+        max_essay_score: newSub.maxEssayScore,
+        weak_topics: newSub.weakTopics || [],
+        grading_mode: 'تصحيح المعلم'
+      })
+      .select()
+      .single();
+
+    if (error) {
+      showToast('حدث خطأ أثناء حفظ الدرجة في السحابة', 'error');
+      return false;
+    }
+
+    const savedSub = {
+      ...newSub,
+      id: inserted?.id || newSub.id
+    };
+    setSubmissions(prev => [savedSub, ...prev]);
     return true;
   };
 
-  const handleUpdateEssayScore = (subId, newEssayScore) => {
-    if (!authUser?.email) return;
-    setAllSubmissionsMap(prev => {
-      const userSubs = prev[authUser.email] || [];
-      const updatedUserSubs = userSubs.map(s =>
-        s.id === subId ? { ...s, essayScore: newEssayScore } : s
-      );
-      const next = { ...prev, [authUser.email]: updatedUserSubs };
-      try {
-        localStorage.setItem(STORAGE_KEYS.SAVED_SUBMISSIONS, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
+  const handleUpdateEssayScore = async (subId: string, newEssayScore: number) => {
+    setSubmissions(prev =>
+      prev.map(s => (s.id === subId ? { ...s, essayScore: newEssayScore } : s))
+    );
+    await supabase
+      .from('submissions')
+      .update({ essay_score: newEssayScore })
+      .eq('id', subId);
   };
 
   const handleExportExcel = () => {
@@ -641,18 +681,19 @@ export default function App() {
       'وقت الرصد': s.submittedAt
     }));
 
-    if (window.XLSX) {
-      const ws = window.XLSX.utils.json_to_sheet(rows);
+    if ((window as any).XLSX) {
+      const XLSX = (window as any).XLSX;
+      const ws = XLSX.utils.json_to_sheet(rows);
       ws['!cols'] = [
         { wch: 5 }, { wch: 26 }, { wch: 18 }, { wch: 12 },
         { wch: 15 }, { wch: 14 }, { wch: 14 }, { wch: 16 },
         { wch: 32 }, { wch: 12 }
       ];
-      const wb = window.XLSX.utils.book_new();
+      const wb = XLSX.utils.book_new();
       if (!wb.Workbook) wb.Workbook = {};
       wb.Workbook.Views = [{ RTL: true }];
-      window.XLSX.utils.book_append_sheet(wb, ws, 'كشف الدرجات');
-      window.XLSX.writeFile(wb, `درجات_${currentExam.title.replace(/\s+/g, '_')}.xlsx`);
+      XLSX.utils.book_append_sheet(wb, ws, 'كشف الدرجات');
+      XLSX.writeFile(wb, `درجات_${currentExam.title.replace(/\s+/g, '_')}.xlsx`);
       showToast('تم تصدير كشف الدرجات إلى ملف Excel بنجاح!');
     } else {
       const headers = Object.keys(rows[0] || {}).join(',');
@@ -678,16 +719,14 @@ export default function App() {
 
   const activeNavObj = navItems.find(n => n.id === activeTab);
 
-  const handleSecretAdminTap = (e) => {
-    e.stopPropagation();
-    const next = adminTapCount + 1;
-    if (next >= 5) {
-      setAdminTapCount(0);
-      setShowAdminModal(true);
-    } else {
-      setAdminTapCount(next);
-    }
-  };
+  if (isLoadingSession) {
+    return (
+      <div dir="rtl" className="w-full min-h-screen flex items-center justify-center bg-[#F8FAFC] text-[#1E3A8A] font-black text-base gap-3">
+        <RefreshCw className="w-6 h-6 animate-spin text-[#10B981]" />
+        <span>جاري تحميل حسابك السحابي...</span>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -751,11 +790,7 @@ export default function App() {
                   >
                     مُعِين
                   </button>
-                  <span
-                    onClick={handleSecretAdminTap}
-                    title="منصة مُعِين الذكية"
-                    className="text-xs font-extrabold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 select-none cursor-pointer"
-                  >
+                  <span className="text-xs font-extrabold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 select-none">
                     AI
                   </span>
                 </div>
@@ -910,50 +945,13 @@ export default function App() {
 
             <div className="p-5 border-t border-slate-100 space-y-2">
               {authUser && (
-                <>
-                  <div className="grid grid-cols-2 gap-2 pb-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        exportBackupJson(authUser.email);
-                        showToast('تم تحميل ملف النسخة الاحتياطية (.json) بنجاح!');
-                      }}
-                      className="py-2 px-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#1E3A8A] font-extrabold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>نسخة احتياطية</span>
-                    </button>
-
-                    <label className="py-2 px-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-extrabold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer">
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>استعادة نسخة</span>
-                      <input
-                        type="file"
-                        accept=".json,application/json"
-                        className="hidden"
-                        onChange={async (e) => {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          try {
-                            await importBackupJson(file);
-                            showToast('تمت استعادة النسخة الاحتياطية بنجاح! جاري تحديث الصفحة...');
-                            setTimeout(() => window.location.reload(), 900);
-                          } catch (err) {
-                            showToast(err?.message || 'فشل استعادة النسخة الاحتياطية', 'error');
-                          }
-                        }}
-                      />
-                    </label>
-                  </div>
-
-                  <button
-                    onClick={handleLogout}
-                    className="w-full py-2.5 px-4 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <LogOut className="w-4 h-4" />
-                    <span>تسجيل الخروج من الحساب</span>
-                  </button>
-                </>
+                <button
+                  onClick={handleLogout}
+                  className="w-full py-2.5 px-4 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>تسجيل الخروج من الحساب</span>
+                </button>
               )}
             </div>
           </aside>
@@ -966,16 +964,21 @@ export default function App() {
           <LandingPageView
             authUser={authUser}
             plan={plan}
+            maxExams={currentPlanMaxExams}
             userExamsCreatedCount={userExamsCreatedCount}
             onStart={() => navigateTo('generator', true)}
             onOpenGrading={() => navigateTo('grading', true)}
-            onSelectPlan={(p) => setCheckoutPlan(p)}
+            onSelectPlan={(p: any) => setCheckoutPlan(p)}
           />
         )}
 
         {activeTab === 'auth' && (
           <TeacherAuthView
-            onAuthSuccess={handleAuthSuccess}
+            onAuthSuccess={(userObj: any) => {
+              showToast(`أهلاً بك يا ${userObj.name || 'أستاذنا الفاضل'}! تم تسجيل دخولك بنجاح.`);
+              setNavHistory([]);
+              setActiveTab('landing');
+            }}
             onBack={handleGoBack}
             showToast={showToast}
           />
@@ -984,11 +987,8 @@ export default function App() {
         {activeTab === 'branding' && authUser && (
           <TeacherBrandingView
             profile={teacherProfile}
-            setProfile={updateTeacherProfile}
-            onSave={() => {
-              showToast('تم حفظ بيانات المدرس بنجاح! ستظهر تلقائياً في كل امتحان.');
-              navigateTo('generator', true);
-            }}
+            setProfile={setTeacherProfile}
+            onSave={saveTeacherBrandingToCloud}
           />
         )}
 
@@ -997,17 +997,17 @@ export default function App() {
             plan={plan}
             authUser={authUser}
             teacherProfile={teacherProfile}
+            maxAllowedExams={currentPlanMaxExams}
             userExamsCreatedCount={userExamsCreatedCount}
             onOpenBranding={() => navigateTo('branding', true)}
-            onExamCreated={(newExam) => {
-              incrementUserExamCount();
-              addExamForCurrentUser(newExam);
+            onExamCreated={async (newExam: any) => {
+              await addExamForCurrentUser(newExam);
               setSelectedExamId(newExam.id);
               setNavHistory(prev => [...prev, 'generator']);
               setActiveTab('preview');
               showToast(`تم توليد امتحان "${newExam.title}" بنجاح! جاري نقلك لصفحة المعاينة والطباعة.`);
             }}
-            onUpgradeRequest={(customReason) =>
+            onUpgradeRequest={(customReason?: string) =>
               setCheckoutPlan({
                 name: 'الباقة الشهرية Pro',
                 price: '200 جنيه / شهر',
@@ -1028,7 +1028,7 @@ export default function App() {
             onGoToGenerator={() => navigateTo('generator', true)}
             onOpenBranding={() => navigateTo('branding', true)}
             onOpenGrading={() => navigateTo('grading', true)}
-            onUpgradeRequest={(customReason) =>
+            onUpgradeRequest={(customReason?: string) =>
               setCheckoutPlan({
                 name: 'الباقة الشهرية Pro',
                 price: '200 جنيه / شهر',
@@ -1065,7 +1065,7 @@ export default function App() {
             teacherProfile={teacherProfile}
             onGoToGrading={() => navigateTo('grading', true)}
             onGoToGenerator={() => navigateTo('generator', true)}
-            onUpgradeRequest={(customReason) =>
+            onUpgradeRequest={(customReason?: string) =>
               setCheckoutPlan({
                 name: 'الباقة الشهرية Pro',
                 price: '200 جنيه / شهر',
@@ -1076,7 +1076,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Checkout & Single-Use Activation Modal */}
+      {/* Checkout & Server-Side Single-Use Activation Modal */}
       {checkoutPlan && (
         <CheckoutModal
           planInfo={checkoutPlan}
@@ -1084,14 +1084,6 @@ export default function App() {
           teacherProfile={teacherProfile}
           onActivateCode={handleActivatePlanByCode}
           onClose={() => setCheckoutPlan(null)}
-        />
-      )}
-
-      {/* Owner Secret Admin Modal for Generating Single-Use Subscriber Codes */}
-      {showAdminModal && (
-        <OwnerCodeGeneratorModal
-          onClose={() => setShowAdminModal(false)}
-          showToast={showToast}
         />
       )}
 
@@ -1113,174 +1105,18 @@ export default function App() {
 }
 
 // ============================================================================
-// OWNER ADMIN MODAL (GENERATE SINGLE-USE EMAIL-BOUND CODES)
+// CLOUD TEACHER AUTHENTICATION VIEW (SUPABASE AUTH)
 // ============================================================================
-function OwnerCodeGeneratorModal({ onClose, showToast }) {
-  const [pinInput, setPinInput] = useState('');
-  const [isUnlocked, setIsUnlocked] = useState(false);
-  const [subscriberEmail, setSubscriberEmail] = useState('');
-  const [selectedTier, setSelectedTier] = useState('monthly');
-  const [generatedCode, setGeneratedCode] = useState('');
-
-  const handleUnlock = (e) => {
-    e.preventDefault();
-    if (pinInput.trim() === OWNER_ADMIN_PIN) {
-      setIsUnlocked(true);
-    } else {
-      showToast('رمز الإدارة غير صحيح', 'error');
-    }
-  };
-
-  const handleCreateCode = (e) => {
-    e.preventDefault();
-    if (!subscriberEmail.trim()) {
-      showToast('أدخل البريد الإلكتروني للمشترك أولاً', 'error');
-      return;
-    }
-    const code = generateSingleUseActivationCode(subscriberEmail, selectedTier);
-    setGeneratedCode(code);
-    showToast('تم توليد كود تفعيل لمرة واحدة مخصص لهذا المشترك!');
-  };
-
-  const copyCode = () => {
-    if (!generatedCode) return;
-    navigator.clipboard?.writeText(generatedCode);
-    showToast('تم نسخ كود التفعيل! يمكنك إرساله للمشترك على واتساب الآن.');
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-5">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2">
-            <Shield className="w-5 h-5 text-[#1E3A8A]" />
-            <h3 className="font-black text-base text-[#1E3A8A]">لوحة الإدارة — توليد كود تفعيل لمرة واحدة</h3>
-          </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer">
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {!isUnlocked ? (
-          <form onSubmit={handleUnlock} className="space-y-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1.5">أدخل رمز المالك السري:</label>
-              <input
-                type="password"
-                dir="ltr"
-                value={pinInput}
-                onChange={(e) => setPinInput(e.target.value)}
-                placeholder="•••••••••••"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold text-left focus:border-[#1E3A8A] focus:outline-none"
-              />
-            </div>
-            <button
-              type="submit"
-              className="w-full py-3 rounded-xl bg-[#1E3A8A] text-white font-black text-xs cursor-pointer"
-            >
-              دخول لوحة توليد الأكواد
-            </button>
-          </form>
-        ) : (
-          <form onSubmit={handleCreateCode} className="space-y-4">
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">البريد الإلكتروني للمشترك (كما أرسله على واتساب):</label>
-              <input
-                type="email"
-                required
-                dir="ltr"
-                value={subscriberEmail}
-                onChange={(e) => setSubscriberEmail(e.target.value)}
-                placeholder="teacher@example.com"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold text-left focus:border-[#1E3A8A] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">نوع الباقة المدفوعة:</label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setSelectedTier('monthly')}
-                  className={`py-2.5 rounded-xl text-xs font-black border-2 cursor-pointer ${
-                    selectedTier === 'monthly' ? 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A]' : 'border-slate-200 text-slate-600'
-                  }`}
-                >
-                  شهر (30 يوم - 35 امتحان)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedTier('term')}
-                  className={`py-2.5 rounded-xl text-xs font-black border-2 cursor-pointer ${
-                    selectedTier === 'term' ? 'border-[#10B981] bg-emerald-50 text-emerald-900' : 'border-slate-200 text-slate-600'
-                  }`}
-                >
-                  ترم (120 يوم - 150 امتحان)
-                </button>
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              className="w-full py-3 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-xs cursor-pointer"
-            >
-              توليد كود فريد لمرة واحدة
-            </button>
-
-            {generatedCode && (
-              <div className="bg-slate-900 text-white rounded-xl p-4 space-y-2.5">
-                <div className="text-[11px] text-emerald-400 font-bold">
-                  كود حصري لهذا الإيميل فقط (يُستخدم مرة واحدة وينتهي تلقائياً):
-                </div>
-                <div className="flex items-center justify-between gap-2 bg-slate-800 px-3 py-2 rounded-lg">
-                  <span dir="ltr" className="font-mono text-xs font-black text-white select-all truncate">
-                    {generatedCode}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={copyCode}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#10B981] text-slate-950 font-black text-xs flex items-center gap-1 shrink-0 cursor-pointer"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>نسخ</span>
-                  </button>
-                </div>
-              </div>
-            )}
-          </form>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ============================================================================
-// STRICT TEACHER AUTHENTICATION VIEW
-// ============================================================================
-function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
-  const [authMode, setAuthMode] = useState('register');
+function TeacherAuthView({ onAuthSuccess, onBack, showToast }: any) {
+  const [authMode, setAuthMode] = useState<'register' | 'login'>('register');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [subject, setSubject] = useState('');
   const [authError, setAuthError] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
 
-  const getRegisteredUsers = () => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEYS.REGISTERED_USERS);
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  };
-
-  const saveRegisteredUsers = (usersList) => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.REGISTERED_USERS, JSON.stringify(usersList));
-    } catch {}
-  };
-
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
 
@@ -1294,80 +1130,77 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
       return;
     }
 
-    const registeredUsers = getRegisteredUsers();
+    setIsLoading(true);
+    try {
+      if (authMode === 'register') {
+        if (!name.trim() || !subject.trim()) {
+          const msg = 'يرجى إدخال اسم المعلم والمادة الدراسية لإتمام إنشاء الحساب.';
+          setAuthError(msg);
+          showToast(msg, 'error');
+          return;
+        }
 
-    if (authMode === 'register') {
-      if (!name.trim() || !subject.trim()) {
-        const msg = 'يرجى إدخال اسم المعلم والمادة الدراسية لإتمام إنشاء الحساب.';
-        setAuthError(msg);
-        showToast(msg, 'error');
+        if (trimmedPassword.length < 6) {
+          const msg = 'كلمة المرور يجب أن تتكون من 6 أحرف أو أرقام على الأقل.';
+          setAuthError(msg);
+          showToast(msg, 'error');
+          return;
+        }
+
+        const { data, error } = await supabase.auth.signUp({
+          email: normalizedEmail,
+          password: trimmedPassword,
+          options: {
+            data: {
+              full_name: name.trim(),
+              subject: subject.trim()
+            }
+          }
+        });
+
+        if (error) {
+          const msg = error.message.includes('already registered')
+            ? 'هذا البريد الإلكتروني مسجّل بالفعل! انتقل إلى تبويب "تسجيل الدخول".'
+            : error.message;
+          setAuthError(msg);
+          showToast(msg, 'error');
+          return;
+        }
+
+        if (data.user) {
+          onAuthSuccess({
+            id: data.user.id,
+            email: normalizedEmail,
+            name: name.trim(),
+            subject: subject.trim()
+          });
+        }
         return;
       }
 
-      if (trimmedPassword.length < 6) {
-        const msg = 'كلمة المرور يجب أن تتكون من 6 أحرف أو أرقام على الأقل.';
-        setAuthError(msg);
-        showToast(msg, 'error');
-        return;
-      }
-
-      const alreadyExists = registeredUsers.some(u => u.email === normalizedEmail);
-      if (alreadyExists) {
-        const msg = 'هذا البريد الإلكتروني مسجّل بالفعل! انتقل إلى تبويب "تسجيل الدخول" للدخول لحسابك.';
-        setAuthError(msg);
-        showToast(msg, 'error');
-        return;
-      }
-
-      const alreadyClaimedDeviceTrial = hasDeviceClaimedFreeTrial();
-
-      const newTeacher = {
+      const { data, error } = await supabase.auth.signInWithPassword({
         email: normalizedEmail,
-        password: trimmedPassword,
-        name: name.trim(),
-        subject: subject.trim(),
-        plan: 'free',
-        planExpiresAt: null,
-        createdAt: new Date().toISOString()
-      };
+        password: trimmedPassword
+      });
 
-      saveRegisteredUsers([...registeredUsers, newTeacher]);
-
-      if (alreadyClaimedDeviceTrial) {
-        // الجهاز استهلك التجربة المجانية مسبقاً -> رصيد الحساب الجديد = 0 امتحانات مجانية
-        try {
-          const rawUsage = localStorage.getItem(STORAGE_KEYS.EXAM_USAGE);
-          const currentUsage = rawUsage ? JSON.parse(rawUsage) : {};
-          currentUsage[normalizedEmail] = PLAN_LIMITS.free.maxExams;
-          localStorage.setItem(STORAGE_KEYS.EXAM_USAGE, JSON.stringify(currentUsage));
-        } catch {}
-      } else {
-        // أول حساب على هذا المتصفح يحصل على الامتحانين المجانيين ويقفل الجهاز ضد التكرار
-        markDeviceFreeTrialClaimed(normalizedEmail);
+      if (error) {
+        const msg = 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
+        setAuthError(msg);
+        showToast(msg, 'error');
+        return;
       }
 
-      const { password: _hidden, ...safeSessionUser } = newTeacher;
-      onAuthSuccess(safeSessionUser, alreadyClaimedDeviceTrial);
-      return;
+      if (data.user) {
+        onAuthSuccess({
+          id: data.user.id,
+          email: normalizedEmail,
+          name: data.user.user_metadata?.full_name || normalizedEmail.split('@')[0],
+          subject: data.user.user_metadata?.subject || ''
+        });
+      }
+    } finally {
+      setIsLoading(false);
     }
-
-    const matchedUser = registeredUsers.find(u => u.email === normalizedEmail);
-    if (!matchedUser) {
-      const msg = 'هذا البريد الإلكتروني غير مسجّل لدينا. يرجى الضغط على "إنشاء حساب جديد" أولاً.';
-      setAuthError(msg);
-      showToast(msg, 'error');
-      return;
-    }
-
-    if (matchedUser.password !== trimmedPassword) {
-      const msg = 'كلمة المرور غير صحيحة. تأكد من كلمة المرور وأعد المحاولة.';
-      setAuthError(msg);
-      showToast(msg, 'error');
-      return;
-    }
-
-    const { password: _hidden, ...safeSessionUser } = matchedUser;
-    onAuthSuccess(safeSessionUser);
   };
 
   return (
@@ -1382,7 +1215,7 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
           </h1>
           <p className="text-xs text-slate-500">
             {authMode === 'register'
-              ? 'أنشئ حسابك الشخصي لحفظ امتحاناتك وبياناتك الخاصة بك'
+              ? 'أنشئ حسابك السحابي لحفظ امتحاناتك وباقتك والوصول إليها من الموبايل واللابتوب'
               : 'أدخل البريد الإلكتروني وكلمة المرور الخاصة بحسابك المسجّل'}
           </p>
         </div>
@@ -1477,10 +1310,17 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
 
           <button
             type="submit"
-            className="w-full py-3.5 px-4 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-sm shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+            disabled={isLoading}
+            className="w-full py-3.5 px-4 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-sm shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
           >
             {authMode === 'register' ? <UserPlus className="w-4 h-4" /> : <LogIn className="w-4 h-4" />}
-            <span>{authMode === 'register' ? 'إنشاء الحساب والدخول للصفحة الرئيسية' : 'تسجيل الدخول'}</span>
+            <span>
+              {isLoading
+                ? 'جاري المعالجة...'
+                : authMode === 'register'
+                ? 'إنشاء الحساب والدخول للصفحة الرئيسية'
+                : 'تسجيل الدخول'}
+            </span>
           </button>
         </form>
 
@@ -1501,8 +1341,7 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }) {
 // ============================================================================
 // MODULE 1: FULL-WIDTH ARABIC LANDING PAGE & PRICING (EGP)
 // ============================================================================
-function LandingPageView({ authUser, plan, userExamsCreatedCount, onStart, onOpenGrading, onSelectPlan }) {
-  const maxExams = PLAN_LIMITS[plan]?.maxExams || 2;
+function LandingPageView({ authUser, plan, maxExams, userExamsCreatedCount, onStart, onOpenGrading, onSelectPlan }: any) {
   const remaining = Math.max(0, maxExams - userExamsCreatedCount);
 
   return (
@@ -1559,7 +1398,7 @@ function LandingPageView({ authUser, plan, userExamsCreatedCount, onStart, onOpe
               {
                 step: '١',
                 title: 'ارفع الدرس (PDF أو Word)',
-                desc: 'ملف PDF (حتى ١٥ صفحة مجاناً و٣٠ للمشتركين) أو ملف Word أو صور الكتاب.',
+                desc: 'ملف PDF (حتى ١٥ صفحة مجاناً و٣٠ للمشتركين) أو ملف Word أو نص الدرس.',
                 icon: Upload
               },
               {
@@ -1625,7 +1464,7 @@ function LandingPageView({ authUser, plan, userExamsCreatedCount, onStart, onOpe
                 </div>
               </div>
               <ul className="space-y-3 text-sm text-slate-700 border-t border-slate-100 pt-5">
-                <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span>إجمالي <strong>امتحانين (٢) فقط</strong> مجاناً (بحد أقصى ١٥ سؤال)</span></li>
+                <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span><strong>٣ امتحانات</strong> مجانية (بحد أقصى ١٥ سؤال)</span></li>
                 <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span>رفع ملفات PDF حتى <strong>١٥ صفحة</strong> أو ملف Word</span></li>
                 <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span><strong>نموذج (أ) فقط</strong> بدون نماذج منع الغش</span></li>
                 <li className="flex items-center gap-2.5"><Check className="w-4 h-4 text-[#10B981] shrink-0" /><span>تصحيح آلي بحد أقصى <strong>١٥ طالب</strong> لكل امتحان</span></li>
@@ -1704,12 +1543,13 @@ function LandingPageView({ authUser, plan, userExamsCreatedCount, onStart, onOpe
 }
 
 // ============================================================================
-// CHECKOUT & SINGLE-USE ACTIVATION MODAL (VODAFONE CASH + WHATSAPP RECEIPT)
+// CHECKOUT & SERVER-SIDE ACTIVATION MODAL (VODAFONE CASH + EDGE FUNCTION)
 // ============================================================================
-function CheckoutModal({ planInfo, authUser, teacherProfile, onActivateCode, onClose }) {
+function CheckoutModal({ planInfo, authUser, teacherProfile, onActivateCode, onClose }: any) {
   const [teacherEmail] = useState(authUser?.email || '');
   const [senderPhone, setSenderPhone] = useState('');
   const [activationCodeInput, setActivationCodeInput] = useState('');
+  const [isActivating, setIsActivating] = useState(false);
 
   const VODAFONE_CASH_NUMBER = '01068309704';
   const WHATSAPP_RECEIPT_NUMBER = '01125402973';
@@ -1722,9 +1562,14 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onActivateCode, onC
     `السلام عليكم فريق منصة مُعِين\nأرغب في تفعيل اشتراك: *${planInfo.name}* (${planInfo.price})\nالبريد الإلكتروني المسجّل: ${teacherEmail}\nالاسم: ${teacherProfile.title} / ${teacherProfile.name || authUser?.name || ''}\nطريقة التحويل: فودافون كاش (${VODAFONE_CASH_NUMBER})\n${senderLine}\n(مرفق صورة إيصال التحويل)`
   );
 
-  const handleCodeSubmit = (e) => {
+  const handleCodeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onActivateCode(activationCodeInput);
+    setIsActivating(true);
+    try {
+      await onActivateCode(activationCodeInput);
+    } finally {
+      setIsActivating(false);
+    }
   };
 
   return (
@@ -1790,7 +1635,7 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onActivateCode, onC
             <p className="text-xs text-slate-600 leading-relaxed">
               ٢. ابعت <strong>صورة إيصال التحويل + الرقم المحوّل منه</strong> على واتساب رقم{' '}
               <strong dir="ltr" className="font-mono text-slate-900">{WHATSAPP_RECEIPT_NUMBER}</strong>{' '}
-              لاستلام <strong>كود تفعيل خاص بحسابك لمرة واحدة</strong>.
+              لاستلام <strong>كود تفعيل صالح لمرة واحدة</strong>.
             </p>
             <a
               href={`https://wa.me/2${WHATSAPP_RECEIPT_NUMBER}?text=${whatsappMessage}`}
@@ -1806,7 +1651,7 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onActivateCode, onC
           <form onSubmit={handleCodeSubmit} className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
             <div className="flex items-center gap-1.5 text-xs font-black text-[#1E3A8A]">
               <KeyRound className="w-4 h-4 text-[#10B981]" />
-              <span>الخطوة الثانية: أدخل كود التفعيل الخاص بحسابك ({authUser?.email || 'سجّل الدخول أولاً'})</span>
+              <span>الخطوة الثانية: أدخل كود التفعيل ({authUser?.email || 'سجّل الدخول أولاً'})</span>
             </div>
             <div className="flex gap-2">
               <input
@@ -1814,14 +1659,15 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onActivateCode, onC
                 dir="ltr"
                 value={activationCodeInput}
                 onChange={(e) => setActivationCodeInput(e.target.value)}
-                placeholder="MN-PRO-30-XXXX-XXXX"
+                placeholder="PRO-MONTH-2026"
                 className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold text-left uppercase focus:border-[#1E3A8A] focus:outline-none"
               />
               <button
                 type="submit"
-                className="px-5 py-2.5 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-black text-xs cursor-pointer shrink-0"
+                disabled={isActivating}
+                className="px-5 py-2.5 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-black text-xs cursor-pointer shrink-0 disabled:opacity-60"
               >
-                تفعيل الآن
+                {isActivating ? 'جاري التفعيل...' : 'تفعيل الآن'}
               </button>
             </div>
           </form>
@@ -1834,17 +1680,17 @@ function CheckoutModal({ planInfo, authUser, teacherProfile, onActivateCode, onC
 // ============================================================================
 // MODULE 2: TEACHER IDENTITY PROFILE
 // ============================================================================
-function TeacherBrandingView({ profile, setProfile, onSave }) {
-  const handleLogoUpload = async (e) => {
+function TeacherBrandingView({ profile, setProfile, onSave }: any) {
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
       const compressedDataUrl = await compressLogoImage(file, 250, 0.82);
-      setProfile(prev => ({ ...prev, logoDataUrl: compressedDataUrl }));
+      setProfile((prev: any) => ({ ...prev, logoDataUrl: compressedDataUrl }));
     } catch {
       const reader = new FileReader();
       reader.onload = () => {
-        setProfile(prev => ({ ...prev, logoDataUrl: reader.result }));
+        setProfile((prev: any) => ({ ...prev, logoDataUrl: reader.result }));
       };
       reader.readAsDataURL(file);
     }
@@ -2013,7 +1859,7 @@ function TeacherBrandingView({ profile, setProfile, onSave }) {
 // ============================================================================
 // REUSABLE PRINTABLE EXAM HEADER COMPONENT
 // ============================================================================
-function ExamHeaderRender({ profile, exam, modelLetter }) {
+function ExamHeaderRender({ profile, exam, modelLetter }: any) {
   const teacherDisplay = profile.name ? `${profile.title} / ${profile.name}` : 'بيانات المدرس';
   const subjectDisplay = profile.subject || 'المادة الدراسية';
 
@@ -2154,36 +2000,35 @@ function ExamHeaderRender({ profile, exam, modelLetter }) {
 }
 
 // ============================================================================
-// MODULE 3: EXAM GENERATOR ONLY VIEW (WITH ALL-PLANS QUOTA & PRO AI CHAT BOX)
+// MODULE 3: SERVER-SECURED EXAM GENERATOR VIEW (CALLS 'generate-exam')
 // ============================================================================
 function ExamGeneratorOnlyView({
   plan,
   authUser,
   teacherProfile,
+  maxAllowedExams,
   userExamsCreatedCount,
   onOpenBranding,
   onExamCreated,
   onUpgradeRequest,
   showToast
-}) {
+}: any) {
   const [step, setStep] = useState(1);
   const [examTitle, setExamTitle] = useState('');
   const [gradeLevel, setGradeLevel] = useState('الصف الأول الثانوي');
   const autoSubject = teacherProfile.subject || authUser?.subject || '';
 
   const maxAllowedPdfPages = plan === 'free' ? 15 : 30;
-  const maxAllowedExams = PLAN_LIMITS[plan]?.maxExams || 2;
   const remainingExams = Math.max(0, maxAllowedExams - userExamsCreatedCount);
   const isExamQuotaExhausted = userExamsCreatedCount >= maxAllowedExams;
 
-  const [sourceMode, setSourceMode] = useState('doc');
-  const [uploadedFile, setUploadedFile] = useState(null);
+  const [sourceMode, setSourceMode] = useState<'doc' | 'paste'>('doc');
+  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [verifiedFileSummary, setVerifiedFileSummary] = useState('');
   const [isVerifyingFile, setIsVerifyingFile] = useState(false);
   const [fileErrorBanner, setFileErrorBanner] = useState('');
   const [sourceText, setSourceText] = useState('');
 
-  // PRO FEATURE: Direct AI Instructions / Focus Box
   const [aiCustomPrompt, setAiCustomPrompt] = useState('');
 
   const [preset, setPreset] = useState('monthly_exam');
@@ -2204,7 +2049,7 @@ function ExamGeneratorOnlyView({
     }
   }, [plan, variantsCount, questionCount]);
 
-  const handleSelectQuestionCount = (rawVal) => {
+  const handleSelectQuestionCount = (rawVal: any) => {
     const num = Math.max(5, Math.min(60, Number(rawVal) || 5));
     if (plan === 'free' && num > 15) {
       setQuestionCount(15);
@@ -2217,7 +2062,7 @@ function ExamGeneratorOnlyView({
     setCustomConfig(prev => ({ ...prev, totalQuestions: num }));
   };
 
-  const handleSourceFileUpload = async (e) => {
+  const handleSourceFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -2229,55 +2074,53 @@ function ExamGeneratorOnlyView({
     const isWord =
       fileNameLower.endsWith('.doc') ||
       fileNameLower.endsWith('.docx') ||
+      fileNameLower.endsWith('.txt') ||
       file.type === 'application/msword' ||
       file.type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
-    if (sourceMode === 'doc') {
-      if (isPdf) {
-        setIsVerifyingFile(true);
-        try {
-          const pages = await countPdfPagesInBrowser(file);
+    if (isPdf) {
+      setIsVerifyingFile(true);
+      try {
+        const pages = await countPdfPagesInBrowser(file);
 
-          if (pages > maxAllowedPdfPages) {
-            setUploadedFile(null);
-            setVerifiedFileSummary('');
-            e.target.value = '';
-            const errMsg =
-              plan === 'free'
-                ? `تم رفض الملف: عدد صفحات ملف PDF (${pages} صفحة) يتجاوز الحد الأقصى في الخطة المجانية (15 صفحة). يمكنك الترقية لرفع حتى 30 صفحة.`
-                : `تم رفض الملف: عدد صفحات ملف PDF (${pages} صفحة) يتجاوز الحد الأقصى المسموح به (30 صفحة).`;
-            setFileErrorBanner(errMsg);
-            showToast(errMsg, 'error');
-            return;
-          }
-
-          setUploadedFile(file);
-          const summary = `تم التحقق من ملف PDF بنجاح (${pages} ${pages === 1 ? 'صفحة' : pages <= 10 ? 'صفحات' : 'صفحة'} — الحد المسموح لباقتك ${maxAllowedPdfPages} صفحة).`;
-          setVerifiedFileSummary(summary);
-          showToast(summary);
-        } catch {
+        if (pages > maxAllowedPdfPages) {
           setUploadedFile(null);
           setVerifiedFileSummary('');
           e.target.value = '';
-          setFileErrorBanner('تعذر قراءة ملف PDF. تأكد من أن الملف صالح وغير تالف وأعد المحاولة.');
-        } finally {
-          setIsVerifyingFile(false);
+          const errMsg =
+            plan === 'free'
+              ? `تم رفض الملف: عدد صفحات ملف PDF (${pages} صفحة) يتجاوز الحد الأقصى في الخطة المجانية (15 صفحة). يمكنك الترقية لرفع حتى 30 صفحة.`
+              : `تم رفض الملف: عدد صفحات ملف PDF (${pages} صفحة) يتجاوز الحد الأقصى المسموح به (30 صفحة).`;
+          setFileErrorBanner(errMsg);
+          showToast(errMsg, 'error');
+          return;
         }
-      } else if (isWord) {
+
         setUploadedFile(file);
-        const summary = `تم إرفاق ملف Word بنجاح (${file.name}) وتجهيزه لاستخراج الأسئلة.`;
+        const extracted = await extractReadableContentFromFile(file);
+        setSourceText(extracted);
+        const summary = `تم التحقق من ملف PDF بنجاح (${pages} صفحة — الحد المسموح لباقتك ${maxAllowedPdfPages} صفحة).`;
         setVerifiedFileSummary(summary);
         showToast(summary);
-      } else {
+      } catch {
         setUploadedFile(null);
+        setVerifiedFileSummary('');
         e.target.value = '';
-        setFileErrorBanner('يرجى اختيار ملف بصيغة PDF أو Word (.doc / .docx) فقط.');
+        setFileErrorBanner('تعذر قراءة ملف PDF. تأكد من أن الملف صالح وغير تالف وأعد المحاولة.');
+      } finally {
+        setIsVerifyingFile(false);
       }
-    } else {
+    } else if (isWord) {
       setUploadedFile(file);
-      const summary = `تم إرفاق صورة الدرس "${file.name}" بنجاح.`;
+      const extracted = await extractReadableContentFromFile(file);
+      setSourceText(extracted);
+      const summary = `تم إرفاق الملف بنجاح (${file.name}) وتجهيزه لاستخراج الأسئلة.`;
       setVerifiedFileSummary(summary);
       showToast(summary);
+    } else {
+      setUploadedFile(null);
+      e.target.value = '';
+      setFileErrorBanner('يرجى اختيار ملف بصيغة PDF أو Word (.doc / .docx) فقط.');
     }
   };
 
@@ -2285,7 +2128,7 @@ function ExamGeneratorOnlyView({
     if (isExamQuotaExhausted) {
       const msg =
         plan === 'free'
-          ? 'لقد استهلكت الحد الأقصى للتجربة المجانية (امتحانان ٢ فقط). يرجى ترقية الباقة للمتابعة.'
+          ? 'لقد استهلكت الحد الأقصى للتجربة المجانية. يرجى ترقية الباقة للمتابعة.'
           : `لقد استهلكت كامل رصيد باقتك الحالية (${maxAllowedExams} امتحان). يرجى تجديد الاشتراك للمتابعة.`;
       showToast(msg, 'error');
       onUpgradeRequest(msg);
@@ -2300,46 +2143,17 @@ function ExamGeneratorOnlyView({
       return;
     }
     if (sourceMode !== 'paste' && !uploadedFile) {
-      showToast('يرجى رفع ملف الدرس (PDF أو Word أو صورة) أولاً!', 'error');
+      showToast('يرجى رفع ملف الدرس (PDF أو Word) أولاً!', 'error');
       return;
     }
     setStep(2);
-  };
-
-  // Automatic Retry Wrapper to absorb temporary Gemini API "High Demand" (503) spikes
-  const callGeneratorWithAutoRetry = async (payload, maxRetries = 3) => {
-    let lastErr;
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      try {
-        if (attempt > 1) {
-          setRetryStatusText(`ضغط مؤقت على خادم الذكاء الاصطناعي... جاري إعادة المحاولة (${attempt}/${maxRetries})`);
-        }
-        return await MuEenBackendService.generateExamFromSource(payload);
-      } catch (err) {
-        lastErr = err;
-        const msg = String(err?.message || '').toLowerCase();
-        const isHighDemand =
-          msg.includes('high demand') ||
-          msg.includes('503') ||
-          msg.includes('overloaded') ||
-          msg.includes('temporarily') ||
-          msg.includes('rate');
-
-        if (isHighDemand && attempt < maxRetries) {
-          await new Promise(resolve => setTimeout(resolve, attempt * 2200));
-          continue;
-        }
-        throw err;
-      }
-    }
-    throw lastErr;
   };
 
   const handleGenerate = async () => {
     if (isExamQuotaExhausted) {
       const msg =
         plan === 'free'
-          ? 'لقد استهلكت الحد الأقصى للتجربة المجانية (امتحانان ٢ فقط). اشترك الآن لإنشاء امتحانات أكثر.'
+          ? 'لقد استهلكت الحد الأقصى للتجربة المجانية. اشترك الآن لإنشاء امتحانات أكثر.'
           : `لقد استهلكت كامل رصيد باقتك (${maxAllowedExams} امتحان). يرجى تجديد الاشتراك للمتابعة.`;
       showToast(msg, 'error');
       onUpgradeRequest(msg);
@@ -2356,38 +2170,92 @@ function ExamGeneratorOnlyView({
     }
 
     setIsGenerating(true);
-    setRetryStatusText('');
+    setRetryStatusText('جاري إرسال المحتوى وتوليد الأسئلة من السيرفر المؤمّن...');
+
     try {
       const effectiveCount = plan === 'free' ? Math.min(15, questionCount) : questionCount;
       const trimmedAiPrompt = plan !== 'free' ? aiCustomPrompt.trim() : '';
 
-      const enrichedSourceText = trimmedAiPrompt
-        ? `${sourceText}\n\n[توجيهات وملاحظات إضافية من المعلم للتركيز عليها أثناء وضع الأسئلة]:\n${trimmedAiPrompt}`.trim()
-        : sourceText;
+      const distributionNote =
+        preset === 'quick_quiz'
+          ? 'جميع الأسئلة اختيار من متعدد (MCQ).'
+          : preset === 'auto_grade'
+          ? '70% اختيار من متعدد و 30% صح وخطأ (بدون أسئلة مقالية).'
+          : preset === 'top_students'
+          ? 'أسئلة مستويات تفكير عليا وتطبيقات للمتفوقين (60% اختيار من متعدد + 40% مقالي).'
+          : preset === 'custom'
+          ? `توزيع مخصص: ${customConfig.mcqPct}% اختيار من متعدد، ${customConfig.tfPct}% صح وخطأ، ${customConfig.essayPct}% مقالي.`
+          : '50% اختيار من متعدد، 20% صح وخطأ، 30% أسئلة مقالية.';
 
-      const created = await callGeneratorWithAutoRetry({
-        sourceText: enrichedSourceText,
-        customInstructions: trimmedAiPrompt,
-        uploadedFile,
-        subject: autoSubject,
-        preset,
-        customConfig: { ...customConfig, totalQuestions: effectiveCount },
-        questionCount: effectiveCount,
-        variantsCount: plan === 'free' ? 1 : variantsCount,
-        examTitle: examTitle.trim(),
-        gradeLevel: gradeLevel.trim() || 'المرحلة الثانوية'
+      const structuredPrompt = `
+أنت خبير تربوي متخصص في وضع الامتحانات للمناهج العربية والمصرية بالالتزام التام بالمصدر المرفق فقط (Zero Hallucination).
+المادة: ${autoSubject || 'عام'}
+الصف الدراسي: ${gradeLevel}
+عنوان الامتحان: ${examTitle.trim()}
+عدد الأسئلة المطلوب إجمالاً: ${effectiveCount} سؤال.
+توزيع الأسئلة المطلوب: ${distributionNote}
+${trimmedAiPrompt ? `توجيهات إضافية من المعلم: ${trimmedAiPrompt}` : ''}
+
+المحتوى التعليمي المصدر:
+"""
+${sourceText.slice(0, 26000)}
+"""
+
+أرجع النتيجة بصيغة JSON فقط بدون أي نص خارجي أو علامات markdown، مطابقاً للهيكل التالي بدقة:
+{
+  "objectiveQuestions": [
+    {
+      "text": "نص السؤال الموضوعي",
+      "type": "mcq",
+      "options": ["الاختيار الأول", "الاختيار الثاني", "الاختيار الثالث", "الاختيار الرابع"],
+      "correctIndex": 0,
+      "points": 1,
+      "reference": "رقم الصفحة أو الفقرة من المصدر",
+      "topic": "عنوان الدرس أو الجزئية"
+    }
+  ],
+  "essayQuestions": [
+    {
+      "text": "نص السؤال المقالي",
+      "points": 2,
+      "modelAnswer": "الإجابة النموذجية المختصرة والدقيقة من المصدر"
+    }
+  ]
+}
+ملاحظة: لأسئلة الصح والخطأ اجعل "type": "tf" و "options": ["صواب", "خطأ"].
+`.trim();
+
+      const { data, error } = await supabase.functions.invoke('generate-exam', {
+        body: { prompt: structuredPrompt }
       });
-      onExamCreated(created);
-    } catch (err) {
-      const rawMsg = String(err?.message || '');
-      const isSpike =
-        rawMsg.toLowerCase().includes('high demand') ||
-        rawMsg.includes('503') ||
-        rawMsg.toLowerCase().includes('overloaded');
 
-      const friendlyMsg = isSpike
-        ? 'يوجد ضغط مرتفع مؤقت على خوادم الذكاء الاصطناعي حالياً. انتظر 5 ثوانٍ واضغط على "توليد الامتحان" مرة أخرى.'
-        : rawMsg || 'حدث خطأ أثناء توليد الأسئلة. حاول مرة أخرى.';
+      if (error || data?.error) {
+        throw new Error(data?.error || error?.message || 'فشل الاتصال بخادم توليد الامتحانات.');
+      }
+
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawText) {
+        throw new Error('لم يتم استلام أسئلة صالحة من السيرفر.');
+      }
+
+      const cleanedJson = rawText.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
+      const parsedQuestions = JSON.parse(cleanedJson);
+
+      const effectiveVariantsCount = plan === 'free' ? 1 : variantsCount;
+      const variants = buildVariantsFromBaseQuestions(parsedQuestions, effectiveVariantsCount);
+
+      const createdExam = {
+        id: `exam_${Date.now()}`,
+        title: examTitle.trim(),
+        gradeLevel: gradeLevel.trim() || 'المرحلة الثانوية',
+        preset,
+        variants,
+        createdAt: new Date().toISOString()
+      };
+
+      await onExamCreated(createdExam);
+    } catch (err: any) {
+      const friendlyMsg = err?.message || 'حدث خطأ أثناء توليد الأسئلة. حاول مرة أخرى.';
       showToast(friendlyMsg, 'error');
     } finally {
       setIsGenerating(false);
@@ -2437,14 +2305,12 @@ function ExamGeneratorOnlyView({
                 <Lock className="w-4 h-4 text-rose-600" />
                 <span>
                   {plan === 'free'
-                    ? 'انتهت باقة التجربة المجانية (امتحانان ٢ فقط)'
+                    ? 'انتهت باقة التجربة المجانية'
                     : `انتهى رصيد الامتحانات في باقتك الحالية (${maxAllowedExams} امتحان)`}
                 </span>
               </div>
               <p className="text-xs text-rose-800 leading-relaxed">
-                {plan === 'free'
-                  ? 'لقد قمت بإعداد امتحانين مجانيين بالفعل. اشترك الآن في الباقة الشهرية (٣٥ امتحان) أو باقة الترم (١٥٠ امتحان) للمتابعة.'
-                  : 'لقد استهلكت كامل عدد الامتحانات المسموح في باقتك. يمكنك تجديد الاشتراك بكود تفعيل جديد لإضافة رصيد امتحانات جديد.'}
+                لقد استهلكت كامل عدد الامتحانات المسموح في باقتك الحالية. اشترك الآن أو أدخل كود تفعيل جديد للمتابعة.
               </p>
             </div>
             <button
@@ -2529,11 +2395,10 @@ function ExamGeneratorOnlyView({
                   />
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 bg-slate-100 p-1.5 rounded-xl">
+                <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1.5 rounded-xl">
                   {[
-                    { id: 'doc', label: 'ملف PDF أو Word', icon: FileText },
-                    { id: 'image', label: 'صور الكتاب', icon: ImageIcon },
-                    { id: 'paste', label: 'لصق نص الدرس', icon: BookOpen }
+                    { id: 'doc' as const, label: 'ملف PDF أو Word', icon: FileText },
+                    { id: 'paste' as const, label: 'لصق نص الدرس', icon: BookOpen }
                   ].map((m) => {
                     const Icon = m.icon;
                     return (
@@ -2556,7 +2421,7 @@ function ExamGeneratorOnlyView({
                   })}
                 </div>
 
-                {sourceMode !== 'paste' ? (
+                {sourceMode === 'doc' ? (
                   <div className="space-y-3">
                     <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 hover:border-[#1E3A8A] rounded-2xl p-7 bg-slate-50 cursor-pointer text-center space-y-2 transition-colors">
                       <Upload className="w-9 h-9 text-[#1E3A8A]" />
@@ -2565,22 +2430,14 @@ function ExamGeneratorOnlyView({
                           ? 'جاري فحص الملف والتحقق من عدد الصفحات...'
                           : uploadedFile
                           ? `تم اختيار الملف: ${uploadedFile.name}`
-                          : sourceMode === 'doc'
-                          ? `اضغط لرفع ملف PDF (حتى ${maxAllowedPdfPages} صفحة) أو ملف Word (.docx)`
-                          : 'اضغط لرفع صور صفحات الكتاب أو المذكرة'}
+                          : `اضغط لرفع ملف PDF (حتى ${maxAllowedPdfPages} صفحة) أو ملف Word (.docx)`}
                       </div>
                       <p className="text-xs text-slate-500">
-                        {sourceMode === 'doc'
-                          ? `يدعم ملفات PDF (الحد الأقصى ${maxAllowedPdfPages} صفحة لباقتك الحالية) وملفات Word (.doc / .docx)`
-                          : 'يدعم صور PNG و JPG بوضوح عالٍ'}
+                        يدعم ملفات PDF (الحد الأقصى {maxAllowedPdfPages} صفحة لباقتك الحالية) وملفات Word (.doc / .docx / .txt)
                       </p>
                       <input
                         type="file"
-                        accept={
-                          sourceMode === 'doc'
-                            ? '.pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-                            : 'image/*'
-                        }
+                        accept=".pdf,.doc,.docx,.txt,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                         onChange={handleSourceFileUpload}
                         className="hidden"
                       />
@@ -2914,7 +2771,7 @@ function ExamPreviewPrintView({
   onOpenGrading,
   onUpgradeRequest,
   showToast
-}) {
+}: any) {
   const [previewModel, setPreviewModel] = useState('أ');
   const [showAnswerKeyInPreview, setShowAnswerKeyInPreview] = useState(false);
   const [isExportingDocx, setIsExportingDocx] = useState(false);
@@ -2960,7 +2817,7 @@ function ExamPreviewPrintView({
 
     setIsExportingDocx(true);
 
-    const dataUrlToUint8Array = (dataUrl) => {
+    const dataUrlToUint8Array = (dataUrl: string) => {
       try {
         const base64 = dataUrl.split(',')[1];
         if (!base64) return null;
@@ -2976,13 +2833,13 @@ function ExamPreviewPrintView({
     };
 
     try {
-      if (window.docx) {
+      if ((window as any).docx) {
         const {
           Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell,
           WidthType, AlignmentType, BorderStyle, VerticalAlign, ImageRun, TableLayoutType
-        } = window.docx;
+        } = (window as any).docx;
 
-        const buildBidiTextRuns = (rawText, styleOpts = {}) => {
+        const buildBidiTextRuns = (rawText: any, styleOpts: any = {}) => {
           const text = String(rawText || '');
           const ltrSegmentRegex = /([A-Za-z][A-Za-z0-9²³./=*+\-^_()\s]*[A-Za-z0-9²³)]|[A-Za-z]{2,}|\b\d+(?:\.\d+)?\s*[A-Za-z²³./]+\b)/g;
           const parts = text.split(ltrSegmentRegex).filter(Boolean);
@@ -3173,7 +3030,7 @@ function ExamPreviewPrintView({
           }),
         ];
 
-        activeVariant.objectiveQuestions.forEach((q) => {
+        activeVariant.objectiveQuestions.forEach((q: any) => {
           children.push(
             new Paragraph({
               alignment: AlignmentType.RIGHT,
@@ -3206,8 +3063,8 @@ function ExamPreviewPrintView({
           );
 
           const optLabels = ['أ', 'ب', 'ج', 'د'];
-          const choiceRuns = [];
-          q.options.forEach((opt, idx) => {
+          const choiceRuns: any[] = [];
+          q.options.forEach((opt: string, idx: number) => {
             const label = optLabels[idx] || String(idx + 1);
             choiceRuns.push(
               new TextRun({
@@ -3252,7 +3109,7 @@ function ExamPreviewPrintView({
             })
           );
 
-          activeVariant.essayQuestions.forEach((eq) => {
+          activeVariant.essayQuestions.forEach((eq: any) => {
             children.push(
               new Paragraph({
                 alignment: AlignmentType.RIGHT,
@@ -3342,7 +3199,7 @@ function ExamPreviewPrintView({
                 onChange={(e) => setSelectedExamId(e.target.value)}
                 className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-extrabold"
               >
-                {exams.map(ex => (
+                {exams.map((ex: any) => (
                   <option key={ex.id} value={ex.id}>{ex.title}</option>
                 ))}
               </select>
@@ -3452,7 +3309,7 @@ function ExamPreviewPrintView({
             </div>
 
             <div className="space-y-4">
-              {activeVariant.objectiveQuestions.map((q) => {
+              {activeVariant.objectiveQuestions.map((q: any) => {
                 const optLabels = ['أ', 'ب', 'ج', 'د'];
                 return (
                   <div key={q.id} className="exam-question-card p-3.5 rounded-xl border border-slate-200/80 space-y-2.5">
@@ -3467,7 +3324,7 @@ function ExamPreviewPrintView({
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pr-4">
-                      {q.options.map((opt, idx) => {
+                      {q.options.map((opt: string, idx: number) => {
                         const isCorrect = idx === q.correctIndex;
                         return (
                           <div
@@ -3507,7 +3364,7 @@ function ExamPreviewPrintView({
               </div>
 
               <div className="space-y-4">
-                {activeVariant.essayQuestions.map((eq) => (
+                {activeVariant.essayQuestions.map((eq: any) => (
                   <div key={eq.id} className="exam-question-card p-4 rounded-xl border border-slate-200 space-y-3">
                     <div className="flex items-start justify-between gap-3">
                       <div className="font-bold text-sm text-slate-900 leading-relaxed">
@@ -3552,12 +3409,12 @@ function ExamPreviewPrintView({
 function SmartGradingView({
   exam, exams, setSelectedExamId, onSubmitGrade,
   gradedCount, plan, onGoToGenerator, onViewResults, showToast
-}) {
+}: any) {
   const [selectedModel, setSelectedModel] = useState('أ');
   const [studentName, setStudentName] = useState('');
   const [parentPhone, setParentPhone] = useState('');
   const [essayScoreInput, setEssayScoreInput] = useState('0');
-  const [answersMap, setAnswersMap] = useState({});
+  const [answersMap, setAnswersMap] = useState<Record<string, number>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const availableModels = useMemo(() => {
@@ -3576,11 +3433,11 @@ function SmartGradingView({
 
   useEffect(() => {
     if (!variant) return;
-    const handleKeyDown = (e) => {
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes((document.activeElement as HTMLElement)?.tagName || '')) return;
       const keyNum = parseInt(e.key, 10);
       if (keyNum >= 1 && keyNum <= 4) {
-        const nextUnanswered = variant.objectiveQuestions.find(q => answersMap[q.id] === undefined);
+        const nextUnanswered = variant.objectiveQuestions.find((q: any) => answersMap[q.id] === undefined);
         if (nextUnanswered && keyNum - 1 < nextUnanswered.options.length) {
           setAnswersMap(prev => ({ ...prev, [nextUnanswered.id]: keyNum - 1 }));
         }
@@ -3615,7 +3472,7 @@ function SmartGradingView({
 
   const maxEssay = variant.totalEssayPoints || 0;
 
-  const handleGradeSubmit = async (e) => {
+  const handleGradeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!studentName.trim()) {
       showToast('يرجى إدخال اسم الطالب أولاً', 'error');
@@ -3626,22 +3483,33 @@ function SmartGradingView({
 
     setIsSubmitting(true);
     try {
-      const gradedRecord = await MuEenBackendService.gradeSubmissionServerSide({
-        exam,
-        modelLetter: selectedModel,
-        answersMap,
-        studentName: studentName.trim(),
-        studentCode: '',
-        mode: 'تصحيح المعلم'
+      let objectiveScore = 0;
+      const weakTopicsSet = new Set<string>();
+
+      variant.objectiveQuestions.forEach((q: any) => {
+        const chosen = answersMap[q.id];
+        if (chosen === q.correctIndex) {
+          objectiveScore += q.points || 1;
+        } else if (q.topic) {
+          weakTopicsSet.add(q.topic);
+        }
       });
 
       const enrichedRecord = {
-        ...gradedRecord,
+        id: `sub_${Date.now()}`,
+        examId: exam.id,
+        studentName: studentName.trim(),
         parentPhone: parentPhone.trim(),
-        essayScore: parsedEssay
+        modelLetter: selectedModel,
+        objectiveScore,
+        maxObjectiveScore: variant.totalObjectivePoints,
+        essayScore: parsedEssay,
+        maxEssayScore: maxEssay,
+        weakTopics: Array.from(weakTopicsSet),
+        submittedAt: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })
       };
 
-      const saved = onSubmitGrade(enrichedRecord);
+      const saved = await onSubmitGrade(enrichedRecord);
       if (!saved) return;
 
       const totalScore = enrichedRecord.objectiveScore + enrichedRecord.essayScore;
@@ -3676,7 +3544,7 @@ function SmartGradingView({
                   onChange={(e) => setSelectedExamId(e.target.value)}
                   className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-extrabold text-slate-900"
                 >
-                  {exams.map(ex => (
+                  {exams.map((ex: any) => (
                     <option key={ex.id} value={ex.id}>{ex.title}</option>
                   ))}
                 </select>
@@ -3784,7 +3652,7 @@ function SmartGradingView({
           </div>
 
           <div className="space-y-3">
-            {variant.objectiveQuestions.map((q) => {
+            {variant.objectiveQuestions.map((q: any) => {
               const optLabels = ['أ', 'ب', 'ج', 'د'];
               return (
                 <div
@@ -3796,7 +3664,7 @@ function SmartGradingView({
                     {q.text}
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    {q.options.map((opt, idx) => {
+                    {q.options.map((opt: string, idx: number) => {
                       const selected = answersMap[q.id] === idx;
                       return (
                         <button
@@ -3839,8 +3707,8 @@ function SmartGradingView({
 function ResultsExcelDashboardView({
   plan, exam, exams, setSelectedExamId, submissions, onUpdateEssayScore,
   onExportExcel, teacherProfile, onGoToGrading, onGoToGenerator, onUpgradeRequest
-}) {
-  const [certificateStudent, setCertificateStudent] = useState(null);
+}: any) {
+  const [certificateStudent, setCertificateStudent] = useState<any>(null);
 
   if (!exam) {
     return (
@@ -3865,7 +3733,7 @@ function ResultsExcelDashboardView({
     );
   }
 
-  const formatEgyptWhatsAppNumber = (rawPhone) => {
+  const formatEgyptWhatsAppNumber = (rawPhone: string) => {
     const digits = String(rawPhone || '').replace(/\D/g, '');
     if (!digits) return '';
     if (digits.startsWith('20')) return digits;
@@ -3873,7 +3741,7 @@ function ResultsExcelDashboardView({
     return digits;
   };
 
-  const buildWhatsAppParentLink = (sub) => {
+  const buildWhatsAppParentLink = (sub: any) => {
     const total = sub.objectiveScore + sub.essayScore;
     const maxTotal = sub.maxObjectiveScore + sub.maxEssayScore;
     const weakText = sub.weakTopics.length > 0
@@ -3907,7 +3775,7 @@ function ResultsExcelDashboardView({
               onChange={(e) => setSelectedExamId(e.target.value)}
               className="px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-bold"
             >
-              {exams.map(ex => (
+              {exams.map((ex: any) => (
                 <option key={ex.id} value={ex.id}>{ex.title}</option>
               ))}
             </select>
@@ -3954,7 +3822,7 @@ function ResultsExcelDashboardView({
                 </td>
               </tr>
             ) : (
-              submissions.map((sub) => {
+              submissions.map((sub: any) => {
                 const total = sub.objectiveScore + sub.essayScore;
                 const maxTotal = sub.maxObjectiveScore + sub.maxEssayScore;
                 const isFullScore = maxTotal > 0 && total >= maxTotal;
@@ -4011,7 +3879,7 @@ function ResultsExcelDashboardView({
                         <span className="text-xs font-bold text-emerald-700">ممتاز — لا توجد أخطاء</span>
                       ) : (
                         <div className="flex flex-wrap gap-1">
-                          {sub.weakTopics.map((topic, i) => (
+                          {sub.weakTopics.map((topic: string, i: number) => (
                             <span
                               key={i}
                               className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200"
@@ -4024,7 +3892,6 @@ function ResultsExcelDashboardView({
                     </td>
                     <td className="py-3.5 px-4">
                       <div className="flex items-center justify-center gap-2 flex-wrap">
-                        {/* PRO ONLY: WhatsApp Parent Report */}
                         {plan === 'free' ? (
                           <button
                             type="button"
@@ -4048,7 +3915,6 @@ function ResultsExcelDashboardView({
                           </a>
                         )}
 
-                        {/* PRO ONLY: Full-Score Student Certificate */}
                         {isFullScore && (
                           plan === 'free' ? (
                             <button
@@ -4082,7 +3948,6 @@ function ResultsExcelDashboardView({
         </table>
       </div>
 
-      {/* PRINTABLE STUDENT CERTIFICATE MODAL (PRO) */}
       {certificateStudent && (
         <StudentCertificateModal
           student={certificateStudent}
@@ -4098,7 +3963,7 @@ function ResultsExcelDashboardView({
 // ============================================================================
 // STUDENT FULL-SCORE CERTIFICATE MODAL (PRO FEATURE)
 // ============================================================================
-function StudentCertificateModal({ student, exam, teacherProfile, onClose }) {
+function StudentCertificateModal({ student, exam, teacherProfile, onClose }: any) {
   const total = student.objectiveScore + student.essayScore;
   const maxTotal = student.maxObjectiveScore + student.maxEssayScore;
   const teacherDisplay = teacherProfile.name
@@ -4132,7 +3997,6 @@ function StudentCertificateModal({ student, exam, teacherProfile, onClose }) {
           </div>
         </div>
 
-        {/* Printable Certificate Canvas */}
         <div
           id="printable-certificate-sheet"
           className="bg-gradient-to-br from-amber-50/60 via-white to-blue-50/50 border-8 border-double border-[#1E3A8A] rounded-2xl p-8 sm:p-12 text-center space-y-6 relative overflow-hidden"
