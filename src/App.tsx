@@ -2,11 +2,11 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import {
   BookOpen, FileText, QrCode, CheckCircle2, Sparkles, ShieldCheck,
-  Printer, Download, Award, Upload, Image as ImageIcon,
+  Printer, Download, Award, Upload,
   Lock, Send, ChevronLeft, ArrowRight, KeyRound,
   Plus, RefreshCw, AlertCircle, Check, X,
   GraduationCap, LayoutTemplate, FileSpreadsheet, Zap,
-  LogIn, LogOut, UserPlus, Menu, MessageSquarePlus, Trophy
+  LogIn, LogOut, UserPlus, Menu, MessageSquarePlus, Trophy, MailCheck
 } from 'lucide-react';
 import { compressLogoImage } from './storageProtection';
 
@@ -17,11 +17,13 @@ const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || '';
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
+const OWNER_ADMIN_EMAIL = 'mohamedgamalm922@gmail.com';
+
 // ============================================================================
-// 1. CLIENT-SIDE UTILITIES: FULL-SCREEN & WHITE INPUTS RESET, SCRIPTS & PDF
+// 1. CLIENT-SIDE UTILITIES: SCRIPTS, PDF PAGE COUNTER & CLEAN TEXT EXTRACTOR
 // ============================================================================
 function useExternalScripts() {
-  const [loaded, setLoaded] = useState({ docx: false, xlsx: false });
+  const [loaded, setLoaded] = useState({ docx: false, xlsx: false, jszip: false });
 
   useEffect(() => {
     if (!document.getElementById('mueen-cairo-font')) {
@@ -104,7 +106,7 @@ function useExternalScripts() {
       document.head.appendChild(style);
     }
 
-    const loadScript = (id: string, src: string, key: 'docx' | 'xlsx') => {
+    const loadScript = (id: string, src: string, key: 'docx' | 'xlsx' | 'jszip') => {
       if (document.getElementById(id)) {
         setLoaded(prev => ({ ...prev, [key]: true }));
         return;
@@ -120,6 +122,7 @@ function useExternalScripts() {
 
     loadScript('docx-cdn', 'https://unpkg.com/docx@8.5.0/build/index.umd.js', 'docx');
     loadScript('xlsx-cdn', 'https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js', 'xlsx');
+    loadScript('jszip-cdn', 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js', 'jszip');
   }, []);
 
   return loaded;
@@ -155,18 +158,58 @@ async function countPdfPagesInBrowser(file: File) {
 
 async function extractReadableContentFromFile(file: File): Promise<string> {
   const name = file.name.toLowerCase();
+
+  // 1. Plain text / Markdown
   if (name.endsWith('.txt') || name.endsWith('.md')) {
-    return await file.text();
+    return (await file.text()).slice(0, 26000);
   }
+
   const buffer = await file.arrayBuffer();
-  const decoder = new TextDecoder('utf-8', { fatal: false });
-  const raw = decoder.decode(new Uint8Array(buffer));
-  const cleaned = raw
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/[^\u0600-\u06FFa-zA-Z0-9\s.,؟?!:;()\-+/=%]/g, ' ')
+
+  // 2. Real DOCX extraction via JSZip (reads word/document.xml cleanly)
+  if (name.endsWith('.docx') && (window as any).JSZip) {
+    try {
+      const zip = await (window as any).JSZip.loadAsync(buffer);
+      const docXmlFile = zip.file('word/document.xml');
+      if (docXmlFile) {
+        const xmlText = await docXmlFile.async('text');
+        const parser = new DOMParser();
+        const xmlDoc = parser.parseFromString(xmlText, 'application/xml');
+        const paragraphs = Array.from(xmlDoc.getElementsByTagName('w:p'));
+        const extractedLines = paragraphs
+          .map((p) =>
+            Array.from(p.getElementsByTagName('w:t'))
+              .map((t) => t.textContent || '')
+              .join('')
+          )
+          .filter((line) => line.trim().length > 0);
+
+        const joined = extractedLines.join('\n').trim();
+        if (joined.length > 20) {
+          return joined.slice(0, 26000);
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
+  // 3. Extract text literals from PDF or legacy DOC streams
+  const latin1 = new TextDecoder('latin1').decode(new Uint8Array(buffer));
+  const pdfParenMatches = [...latin1.matchAll(/\(([^()\\]{2,200})\)\s*Tj/g)].map(m => m[1]);
+  const utf8 = new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(buffer));
+  const arabicWords = utf8.match(/[\u0600-\u06FF0-9\s.,؟?!:;()\-+/=%]{4,}/g) || [];
+
+  const combined = [...arabicWords, ...pdfParenMatches]
+    .join(' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return cleaned.slice(0, 28000);
+
+  if (combined.length >= 30) {
+    return combined.slice(0, 26000);
+  }
+
+  return `ملف مرفوع بعنوان: ${file.name}. يرجى توليد أسئلة تعليمية دقيقة مرتبطة بموضوع الملف: ${file.name.replace(/\.[^.]+$/, '')}`;
 }
 
 // ============================================================================
@@ -344,7 +387,7 @@ export default function App() {
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const showToast = useCallback((message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
-    setTimeout(() => setToast(null), 5000);
+    setTimeout(() => setToast(null), 5500);
   }, []);
 
   const [plan, setPlan] = useState<string>('free');
@@ -369,29 +412,37 @@ export default function App() {
 
   // Fetch teacher cloud profile, exams, and submissions from Supabase
   const loadTeacherCloudData = useCallback(async (userId: string, userEmail: string, meta?: any) => {
+    const cleanEmail = (userEmail || '').trim().toLowerCase();
+    const isOwnerEmail = cleanEmail === OWNER_ADMIN_EMAIL;
+
     try {
       let { data: teacherRow, error } = await supabase
         .from('teachers')
         .select('*')
         .eq('id', userId)
-        .single();
+        .maybeSingle();
 
       if (error || !teacherRow) {
         const newProfile = {
           id: userId,
-          email: userEmail,
-          full_name: meta?.full_name || userEmail.split('@')[0],
+          email: cleanEmail,
+          full_name: meta?.full_name || cleanEmail.split('@')[0],
           subject: meta?.subject || '',
           plan: 'free',
           exams_created_count: 0,
-          exams_limit: 3
+          exams_limit: 3,
+          is_admin: isOwnerEmail
         };
         const { data: inserted } = await supabase
           .from('teachers')
-          .insert(newProfile)
+          .upsert(newProfile, { onConflict: 'id' })
           .select()
-          .single();
+          .maybeSingle();
         teacherRow = inserted || newProfile;
+      } else if (isOwnerEmail && !teacherRow.is_admin) {
+        // Sync admin flag in DB if owner signed up after initial SQL
+        await supabase.from('teachers').update({ is_admin: true }).eq('id', userId);
+        teacherRow.is_admin = true;
       }
 
       const isExpired =
@@ -401,6 +452,7 @@ export default function App() {
 
       const activePlan = isExpired ? 'free' : (teacherRow.plan || 'free');
       const activeLimit = isExpired ? 3 : (teacherRow.exams_limit || PLAN_LIMITS[activePlan]?.maxExams || 3);
+      const hasAdminPrivileges = Boolean(teacherRow.is_admin) || isOwnerEmail;
 
       setPlan(activePlan);
       setExamsLimit(activeLimit);
@@ -408,18 +460,18 @@ export default function App() {
 
       setAuthUser({
         id: userId,
-        email: teacherRow.email || userEmail,
-        name: teacherRow.full_name,
-        subject: teacherRow.subject,
+        email: teacherRow.email || cleanEmail,
+        name: teacherRow.full_name || meta?.full_name || cleanEmail.split('@')[0],
+        subject: teacherRow.subject || meta?.subject || '',
         plan: activePlan,
         planExpiresAt: teacherRow.plan_expires_at,
-        isAdmin: Boolean(teacherRow.is_admin)
+        isAdmin: hasAdminPrivileges
       });
 
       setTeacherProfile(prev => ({
         ...prev,
-        name: teacherRow.full_name || prev.name,
-        subject: teacherRow.subject || prev.subject,
+        name: teacherRow.full_name || meta?.full_name || prev.name,
+        subject: teacherRow.subject || meta?.subject || prev.subject,
         centerName: teacherRow.center_name || '',
         phone: teacherRow.phone || '',
         logoDataUrl: teacherRow.logo_url || '',
@@ -476,6 +528,15 @@ export default function App() {
       }
     } catch (err) {
       console.error('Cloud load error:', err);
+      // Fallback so user is never stuck logged out if DB query fails
+      setAuthUser({
+        id: userId,
+        email: cleanEmail,
+        name: meta?.full_name || cleanEmail.split('@')[0],
+        subject: meta?.subject || '',
+        plan: 'free',
+        isAdmin: isOwnerEmail
+      });
     } finally {
       setIsLoadingSession(false);
     }
@@ -516,7 +577,7 @@ export default function App() {
     setIsActivatingTeacher(true);
     try {
       const { data, error } = await supabase.rpc('admin_activate_teacher', {
-        target_email: adminTargetEmail.trim(),
+        target_email: adminTargetEmail.trim().toLowerCase(),
         plan_type: adminTargetPlan
       });
       if (error || !data?.success) {
@@ -524,6 +585,9 @@ export default function App() {
         return;
       }
       showToast(data.message);
+      if (adminTargetEmail.trim().toLowerCase() === authUser?.email?.toLowerCase()) {
+        await loadTeacherCloudData(authUser.id, authUser.email);
+      }
       setAdminTargetEmail('');
       setShowAdminPanel(false);
     } finally {
@@ -833,6 +897,15 @@ export default function App() {
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             {authUser ? (
               <>
+                {authUser.isAdmin && (
+                  <button
+                    onClick={() => setShowAdminPanel(true)}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white text-xs font-black shadow-2xs cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4 text-[#10B981]" />
+                    <span className="hidden sm:inline">إدارة الاشتراكات</span>
+                  </button>
+                )}
                 <div className="hidden md:flex items-center gap-2 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl">
                   <span className="text-xs font-extrabold text-slate-800">{authUser.name}</span>
                   <button
@@ -925,7 +998,7 @@ export default function App() {
                     <span>{plan === 'free' ? 'ترقية الباقة أو إدخال كود التفعيل' : 'تجديد الباقة / إدخال كود'}</span>
                   </button>
 
-                  {authUser?.isAdmin && (
+                  {authUser.isAdmin && (
                     <button
                       onClick={() => {
                         setIsDrawerOpen(false);
@@ -1017,6 +1090,7 @@ export default function App() {
         {activeTab === 'auth' && (
           <TeacherAuthView
             onAuthSuccess={(userObj: any) => {
+              loadTeacherCloudData(userObj.id, userObj.email, userObj);
               showToast(`أهلاً بك يا ${userObj.name || 'أستاذنا الفاضل'}! تم تسجيل دخولك بنجاح.`);
               setNavHistory([]);
               setActiveTab('landing');
@@ -1221,7 +1295,7 @@ export default function App() {
 }
 
 // ============================================================================
-// CLOUD TEACHER AUTHENTICATION VIEW (SUPABASE AUTH)
+// CLOUD TEACHER AUTHENTICATION VIEW (WITH EMAIL VERIFICATION CHECK)
 // ============================================================================
 function TeacherAuthView({ onAuthSuccess, onBack, showToast }: any) {
   const [authMode, setAuthMode] = useState<'register' | 'login'>('register');
@@ -1230,7 +1304,27 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }: any) {
   const [name, setName] = useState('');
   const [subject, setSubject] = useState('');
   const [authError, setAuthError] = useState('');
+  const [pendingVerificationEmail, setPendingVerificationEmail] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+
+  const handleResendVerification = async () => {
+    if (!pendingVerificationEmail) return;
+    setIsLoading(true);
+    try {
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: pendingVerificationEmail,
+        options: { emailRedirectTo: window.location.origin }
+      });
+      if (error) {
+        showToast(error.message, 'error');
+      } else {
+        showToast('تم إعادة إرسال رابط التأكيد إلى بريدك الإلكتروني!');
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1267,6 +1361,7 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }: any) {
           email: normalizedEmail,
           password: trimmedPassword,
           options: {
+            emailRedirectTo: window.location.origin,
             data: {
               full_name: name.trim(),
               subject: subject.trim()
@@ -1283,7 +1378,14 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }: any) {
           return;
         }
 
-        if (data.user) {
+        // If Supabase "Confirm email" is enabled, session is null until user clicks the link
+        if (data.user && !data.session) {
+          setPendingVerificationEmail(normalizedEmail);
+          showToast('تم إرسال رسالة تأكيد إلى بريدك الإلكتروني! يرجى فتح بريدك والضغط على الرابط.');
+          return;
+        }
+
+        if (data.user && data.session) {
           onAuthSuccess({
             id: data.user.id,
             email: normalizedEmail,
@@ -1300,6 +1402,13 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }: any) {
       });
 
       if (error) {
+        if (error.message.toLowerCase().includes('email not confirmed')) {
+          setPendingVerificationEmail(normalizedEmail);
+          const msg = 'لم يتم تأكيد بريدك الإلكتروني بعد! افتح رسالة التأكيد في بريدك أو اضغط إعادة إرسال الرابط.';
+          setAuthError(msg);
+          showToast(msg, 'error');
+          return;
+        }
         const msg = 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
         setAuthError(msg);
         showToast(msg, 'error');
@@ -1318,6 +1427,47 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }: any) {
       setIsLoading(false);
     }
   };
+
+  if (pendingVerificationEmail) {
+    return (
+      <div className="w-full px-4 py-12 flex items-center justify-center">
+        <div className="bg-white rounded-3xl max-w-md w-full p-7 border border-slate-200 shadow-xl text-center space-y-5">
+          <div className="w-16 h-16 rounded-2xl bg-emerald-50 text-[#10B981] flex items-center justify-center mx-auto border border-emerald-200">
+            <MailCheck className="w-8 h-8" />
+          </div>
+          <h2 className="text-xl font-black text-[#1E3A8A]">تحقق من بريدك الإلكتروني لتفعيل الحساب</h2>
+          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+            أرسلنا رابط تأكيد الحساب إلى البريد التالي:
+            <br />
+            <strong dir="ltr" className="font-mono text-slate-900">{pendingVerificationEmail}</strong>
+            <br />
+            افتح بريدك (وتفقد مجلد الرسائل غير المرغوب فيها Spam إن لم تجدها في الوارد) واضغط على رابط التفعيل، ثم سجل دخولك.
+          </p>
+          <div className="space-y-2.5 pt-2">
+            <button
+              type="button"
+              onClick={handleResendVerification}
+              disabled={isLoading}
+              className="w-full py-3 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#1E3A8A] font-black text-xs cursor-pointer"
+            >
+              {isLoading ? 'جاري الإرسال...' : 'إعادة إرسال رابط التأكيد'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPendingVerificationEmail('');
+                setAuthMode('login');
+                setAuthError('');
+              }}
+              className="w-full py-3.5 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-xs sm:text-sm cursor-pointer"
+            >
+              تم التأكيد — الانتقال لتسجيل الدخول
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full px-4 py-12 flex items-center justify-center">
@@ -1399,7 +1549,7 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }: any) {
           )}
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">البريد الإلكتروني *</label>
+            <label className="block text-xs font-bold text-slate-700 mb-1">البريد الإلكتروني الحقيقي *</label>
             <input
               type="email"
               required
@@ -1434,7 +1584,7 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }: any) {
               {isLoading
                 ? 'جاري المعالجة...'
                 : authMode === 'register'
-                ? 'إنشاء الحساب والدخول للصفحة الرئيسية'
+                ? 'إنشاء الحساب وإرسال رابط التأكيد'
                 : 'تسجيل الدخول'}
             </span>
           </button>
@@ -1466,10 +1616,11 @@ function LandingPageView({ authUser, plan, maxExams, userExamsCreatedCount, onSt
         <div className="w-full px-4 sm:px-8 lg:px-14 relative z-10">
           <div className="max-w-5xl mx-auto text-center space-y-6">
             {authUser && (
-              <div className="inline-flex items-center gap-2.5 px-4 py-2 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-xs sm:text-sm font-extrabold">
+              <div className="inline-flex flex-wrap items-center justify-center gap-2.5 px-4 py-2 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-xs sm:text-sm font-extrabold">
                 <CheckCircle2 className="w-4 h-4 text-[#10B981]" />
                 <span>
-                  مرحباً بك يا {authUser.name} • باقتك الحالية:{' '}
+                  مرحباً بك يا {authUser.name}
+                  {authUser.isAdmin && ' (مدير النظام)'} • باقتك الحالية:{' '}
                   <strong className="text-white">
                     {PLAN_LIMITS[plan]?.label} (متبقي {remaining} من {maxExams} امتحان)
                   </strong>
@@ -2155,6 +2306,7 @@ function ExamGeneratorOnlyView({
   const [variantsCount, setVariantsCount] = useState(plan === 'free' ? 1 : 3);
   const [isGenerating, setIsGenerating] = useState(false);
   const [retryStatusText, setRetryStatusText] = useState('');
+  const [generationErrorDetail, setGenerationErrorDetail] = useState('');
 
   useEffect(() => {
     if (plan === 'free') {
@@ -2230,7 +2382,7 @@ function ExamGeneratorOnlyView({
       setUploadedFile(file);
       const extracted = await extractReadableContentFromFile(file);
       setSourceText(extracted);
-      const summary = `تم إرفاق الملف بنجاح (${file.name}) وتجهيزه لاستخراج الأسئلة.`;
+      const summary = `تم إرفاق الملف بنجاح (${file.name}) واستخراج النص منه.`;
       setVerifiedFileSummary(summary);
       showToast(summary);
     } else {
@@ -2266,6 +2418,8 @@ function ExamGeneratorOnlyView({
   };
 
   const handleGenerate = async () => {
+    setGenerationErrorDetail('');
+
     if (isExamQuotaExhausted) {
       const msg =
         plan === 'free'
@@ -2303,8 +2457,10 @@ function ExamGeneratorOnlyView({
           ? `توزيع مخصص: ${customConfig.mcqPct}% اختيار من متعدد، ${customConfig.tfPct}% صح وخطأ، ${customConfig.essayPct}% مقالي.`
           : '50% اختيار من متعدد، 20% صح وخطأ، 30% أسئلة مقالية.';
 
+      const cleanContent = (sourceText || '').trim().slice(0, 22000);
+
       const structuredPrompt = `
-أنت خبير تربوي متخصص في وضع الامتحانات للمناهج العربية والمصرية بالالتزام التام بالمصدر المرفق فقط (Zero Hallucination).
+أنت خبير تربوي متخصص في وضع الامتحانات للمناهج العربية والمصرية بالالتزام التام بالمصدر المرفق فقط.
 المادة: ${autoSubject || 'عام'}
 الصف الدراسي: ${gradeLevel}
 عنوان الامتحان: ${examTitle.trim()}
@@ -2314,7 +2470,7 @@ ${trimmedAiPrompt ? `توجيهات إضافية من المعلم: ${trimmedAiP
 
 المحتوى التعليمي المصدر:
 """
-${sourceText.slice(0, 26000)}
+${cleanContent}
 """
 
 أرجع النتيجة بصيغة JSON فقط بدون أي نص خارجي أو علامات markdown، مطابقاً للهيكل التالي بدقة:
@@ -2345,18 +2501,36 @@ ${sourceText.slice(0, 26000)}
         body: { prompt: structuredPrompt }
       });
 
-      if (error || data?.error) {
-        throw new Error(data?.error || error?.message || 'فشل الاتصال بخادم توليد الامتحانات.');
+      if (error) {
+        let serverMessage = error.message || 'فشل الاتصال بخادم توليد الامتحانات.';
+        try {
+          const ctxBody = await (error as any).context?.json?.();
+          if (ctxBody?.error) serverMessage = ctxBody.error;
+        } catch {
+          // ignore parse error
+        }
+        throw new Error(serverMessage);
       }
 
-      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (data?.error) {
+        throw new Error(typeof data.error === 'string' ? data.error : JSON.stringify(data.error));
+      }
+
+      const rawText =
+        data?.candidates?.[0]?.content?.parts?.[0]?.text ||
+        data?.text ||
+        (typeof data === 'string' ? data : '');
+
       if (!rawText) {
-        throw new Error('لم يتم استلام أسئلة صالحة من السيرفر.');
+        throw new Error('استجاب السيرفر بدون نص أسئلة. تأكد من صلاحية مفتاح GEMINI_API_KEY في Supabase.');
       }
 
-      const cleanedJson = rawText.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
-      const parsedQuestions = JSON.parse(cleanedJson);
+      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) {
+        throw new Error('تعذر قراءة صيغة الأسئلة المولدة. أعد المحاولة مرة أخرى.');
+      }
 
+      const parsedQuestions = JSON.parse(jsonMatch[0]);
       const effectiveVariantsCount = plan === 'free' ? 1 : variantsCount;
       const variants = buildVariantsFromBaseQuestions(parsedQuestions, effectiveVariantsCount);
 
@@ -2372,6 +2546,7 @@ ${sourceText.slice(0, 26000)}
       await onExamCreated(createdExam);
     } catch (err: any) {
       const friendlyMsg = err?.message || 'حدث خطأ أثناء توليد الأسئلة. حاول مرة أخرى.';
+      setGenerationErrorDetail(friendlyMsg);
       showToast(friendlyMsg, 'error');
     } finally {
       setIsGenerating(false);
@@ -2836,6 +3011,16 @@ ${sourceText.slice(0, 26000)}
                     <p>• <strong>توجيهات إضافية للـ AI:</strong> {aiCustomPrompt.trim()}</p>
                   )}
                 </div>
+
+                {generationErrorDetail && (
+                  <div className="bg-rose-50 border border-rose-300 rounded-xl p-3.5 text-xs text-rose-900 space-y-1">
+                    <div className="font-black flex items-center gap-1.5 text-rose-700">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>تفاصيل خطأ التوليد:</span>
+                    </div>
+                    <p className="font-semibold leading-relaxed" dir="auto">{generationErrorDetail}</p>
+                  </div>
+                )}
 
                 <div className="flex items-center gap-3 pt-2">
                   <button
