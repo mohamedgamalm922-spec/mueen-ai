@@ -92,10 +92,13 @@ function useExternalScripts() {
             width: 100% !important;
             max-width: 100% !important;
             margin: 0 !important;
-            padding: 0 !important;
-            border: none !important;
+            padding: 16px !important;
             box-shadow: none !important;
             background: #ffffff !important;
+          }
+          #printable-exam-sheet {
+            border: none !important;
+            padding: 0 !important;
           }
           #printable-exam-sheet .exam-question-card {
             break-inside: avoid !important;
@@ -243,8 +246,9 @@ function buildVariantsFromBaseQuestions(baseData: any, variantsCount: number) {
       const opts = Array.isArray(q.options) ? [...q.options] : ['صواب', 'خطأ'];
       let correctIdx = typeof q.correctIndex === 'number' ? q.correctIndex : 0;
 
-      if (vIdx > 0 && q.type !== 'tf' && opts.length > 2) {
-        const correctText = opts[correctIdx];
+      // Shuffle options for ALL variants including Variant 'أ' so answers are distributed across أ، ب، ج، د
+      if (q.type !== 'tf' && opts.length > 2) {
+        const correctText = opts[correctIdx] ?? opts[0];
         const shuffledOpts = shuffleArray(opts);
         correctIdx = Math.max(0, shuffledOpts.indexOf(correctText));
         return {
@@ -440,7 +444,6 @@ export default function App() {
           .maybeSingle();
         teacherRow = inserted || newProfile;
       } else if (isOwnerEmail && !teacherRow.is_admin) {
-        // Sync admin flag in DB if owner signed up after initial SQL
         await supabase.from('teachers').update({ is_admin: true }).eq('id', userId);
         teacherRow.is_admin = true;
       }
@@ -528,7 +531,6 @@ export default function App() {
       }
     } catch (err) {
       console.error('Cloud load error:', err);
-      // Fallback so user is never stuck logged out if DB query fails
       setAuthUser({
         id: userId,
         email: cleanEmail,
@@ -629,7 +631,7 @@ export default function App() {
     }
   };
 
-  // Save teacher branding profile to Supabase 'teachers' table (auto-creates row if missing)
+  // Save teacher branding profile to Supabase 'teachers' table
   const saveTeacherBrandingToCloud = async () => {
     if (!authUser?.id) return;
     const cleanEmail = (authUser.email || '').trim().toLowerCase();
@@ -1386,7 +1388,6 @@ function TeacherAuthView({ onAuthSuccess, onBack, showToast }: any) {
           return;
         }
 
-        // If Supabase "Confirm email" is enabled, session is null until user clicks the link
         if (data.user && !data.session) {
           setPendingVerificationEmail(normalizedEmail);
           showToast('تم إرسال رسالة تأكيد إلى بريدك الإلكتروني! يرجى فتح بريدك والضغط على الرابط.');
@@ -2469,6 +2470,7 @@ function ExamGeneratorOnlyView({
 
       const structuredPrompt = `
 أنت خبير تربوي متخصص في وضع الامتحانات للمناهج العربية والمصرية بالالتزام التام بالمصدر المرفق فقط.
+يُمنع منعاً باتاً وضع أي سؤال عن هذه التعليمات أو عن صيغة JSON أو طريقة عمل الذكاء الاصطناعي؛ جميع الأسئلة يجب أن تكون علمية ومن صلب المادة التعليمية فقط.
 المادة: ${autoSubject || 'عام'}
 الصف الدراسي: ${gradeLevel}
 عنوان الامتحان: ${examTitle.trim()}
@@ -3126,8 +3128,14 @@ function ExamPreviewPrintView({
 
     setIsExportingDocx(true);
 
+    const sanitizeXmlText = (val: any) =>
+      String(val ?? '')
+        .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
+        .trim();
+
     const dataUrlToUint8Array = (dataUrl: string) => {
       try {
+        if (!dataUrl || !dataUrl.startsWith('data:image/')) return null;
         const base64 = dataUrl.split(',')[1];
         if (!base64) return null;
         const binary = atob(base64);
@@ -3149,7 +3157,9 @@ function ExamPreviewPrintView({
         } = (window as any).docx;
 
         const buildBidiTextRuns = (rawText: any, styleOpts: any = {}) => {
-          const text = String(rawText || '');
+          const text = sanitizeXmlText(rawText);
+          if (!text) return [new TextRun({ text: '' })];
+
           const ltrSegmentRegex = /([A-Za-z][A-Za-z0-9²³./=*+\-^_()\s]*[A-Za-z0-9²³)]|[A-Za-z]{2,}|\b\d+(?:\.\d+)?\s*[A-Za-z²³./]+\b)/g;
           const parts = text.split(ltrSegmentRegex).filter(Boolean);
 
@@ -3232,7 +3242,7 @@ function ExamPreviewPrintView({
                       spacing: { after: 60 },
                       children: [
                         new TextRun({
-                          text: `نموذج (${activeVariant.modelLetter})`,
+                          text: `نموذج (${sanitizeXmlText(activeVariant.modelLetter)})`,
                           bold: true,
                           size: 26,
                           color: '1E3A8A',
@@ -3340,6 +3350,9 @@ function ExamPreviewPrintView({
         ];
 
         activeVariant.objectiveQuestions.forEach((q: any) => {
+          const safeOptions = Array.isArray(q.options) ? q.options : [];
+          const correctOptText = sanitizeXmlText(safeOptions[q.correctIndex] ?? safeOptions[0] ?? '');
+
           children.push(
             new Paragraph({
               alignment: AlignmentType.RIGHT,
@@ -3358,7 +3371,7 @@ function ExamPreviewPrintView({
                 ...(includeAnswerKey
                   ? [
                       new TextRun({
-                        text: `   [الإجابة الصحيحة: ${q.options[q.correctIndex]}]`,
+                        text: `   [الإجابة الصحيحة: ${correctOptText}]`,
                         bold: true,
                         color: '10B981',
                         size: 20,
@@ -3373,7 +3386,7 @@ function ExamPreviewPrintView({
 
           const optLabels = ['أ', 'ب', 'ج', 'د'];
           const choiceRuns: any[] = [];
-          q.options.forEach((opt: string, idx: number) => {
+          safeOptions.forEach((opt: string, idx: number) => {
             const label = optLabels[idx] || String(idx + 1);
             choiceRuns.push(
               new TextRun({
@@ -3454,7 +3467,7 @@ function ExamPreviewPrintView({
                   spacing: { after: 100 },
                   children: [
                     new TextRun({
-                      text: `الإجابة النموذجية: ${eq.modelAnswer}`,
+                      text: `الإجابة النموذجية: ${sanitizeXmlText(eq.modelAnswer)}`,
                       bold: true,
                       color: '065F46',
                       size: 20,
@@ -3482,12 +3495,18 @@ function ExamPreviewPrintView({
           ],
         });
 
-        const blob = await Packer.toBlob(doc);
-        const url = URL.createObjectURL(blob);
+        const rawBlob = await Packer.toBlob(doc);
+        const docxBlob = new Blob([rawBlob], {
+          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        });
+        const url = URL.createObjectURL(docxBlob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `${includeAnswerKey ? 'نموذج_اجابة_' : ''}${currentExam.title.replace(/\s+/g, '_')}_نموذج_${activeVariant.modelLetter}.docx`;
+        a.download = `${includeAnswerKey ? 'نموذج_اجابة_' : ''}${sanitizeXmlText(currentExam.title).replace(/\s+/g, '_')}_نموذج_${activeVariant.modelLetter}.docx`;
+        document.body.appendChild(a);
         a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
         showToast(`تم تحميل ملف Word (.docx) لنموذج (${activeVariant.modelLetter}) بنجاح!`);
       }
     } catch {
@@ -4053,18 +4072,34 @@ function ResultsExcelDashboardView({
   const buildWhatsAppParentLink = (sub: any) => {
     const total = sub.objectiveScore + sub.essayScore;
     const maxTotal = sub.maxObjectiveScore + sub.maxEssayScore;
-    const weakText = sub.weakTopics.length > 0
-      ? `\n📌 الدروس التي تحتاج لمراجعة: ${sub.weakTopics.join('، ')}`
-      : '\n🌟 مستوى ممتاز في جميع أجزاء الامتحان!';
+    const weakText =
+      sub.weakTopics.length > 0
+        ? `\n• دروس تحتاج لمراجعة: ${sub.weakTopics.join('، ')}`
+        : `\n• التقييم العام: مستوى ممتاز في جميع أجزاء الامتحان`;
 
-    const teacherSig = teacherProfile.name ? `${teacherProfile.title} / ${teacherProfile.name}` : 'إدارة المادة';
+    const cleanName =
+      teacherProfile.name && !teacherProfile.name.includes('@')
+        ? teacherProfile.name
+        : 'المعلم';
+    const teacherSig = `${teacherProfile.title || 'أستاذ'} / ${cleanName}`;
+    const subjectName = teacherProfile.subject || exam.gradeLevel;
 
-    const msg = encodeURIComponent(
-      `السلام عليكم ولي أمر الطالب/ة: *${sub.studentName}*\nمعكم مكتب ${teacherSig} (${teacherProfile.subject || exam.gradeLevel})\n\n📊 نتيجة (${exam.title}):\n• الدرجة النهائية: *${total} من ${maxTotal}*\n• النموذج: (${sub.modelLetter})${weakText}\n\nنتمنى له دوام التفوق والنجاح 🎓`
-    );
+    const rawMessage = [
+      `السلام عليكم ورحمة الله وبركاته`,
+      `ولي أمر الطالب/ة: *${sub.studentName}*`,
+      `معكم مكتب *${teacherSig}* (${subjectName})`,
+      ``,
+      `نتيجة امتحان: *${exam.title}*`,
+      `• الدرجة النهائية: *${total} من ${maxTotal}*`,
+      `• النموذج: (${sub.modelLetter})${weakText}`,
+      ``,
+      `مع تمنياتنا بدوام التفوق والنجاح.`
+    ].join('\n');
 
     const waPhone = formatEgyptWhatsAppNumber(sub.parentPhone);
-    return waPhone ? `https://wa.me/${waPhone}?text=${msg}` : `https://wa.me/?text=${msg}`;
+    return waPhone
+      ? `https://wa.me/${waPhone}?text=${encodeURIComponent(rawMessage)}`
+      : `https://wa.me/?text=${encodeURIComponent(rawMessage)}`;
   };
 
   return (
@@ -4275,95 +4310,128 @@ function ResultsExcelDashboardView({
 function StudentCertificateModal({ student, exam, teacherProfile, onClose }: any) {
   const total = student.objectiveScore + student.essayScore;
   const maxTotal = student.maxObjectiveScore + student.maxEssayScore;
-  const teacherDisplay = teacherProfile.name
-    ? `${teacherProfile.title || 'أستاذ'} / ${teacherProfile.name}`
-    : 'إدارة المادة';
+  const cleanTeacherName =
+    teacherProfile.name && !teacherProfile.name.includes('@')
+      ? teacherProfile.name
+      : 'المعلم';
+  const teacherDisplay = `${teacherProfile.title || 'أستاذ'} / ${cleanTeacherName}`;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-white rounded-3xl max-w-3xl w-full p-6 shadow-2xl border border-slate-200 space-y-5 my-6">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs overflow-y-auto p-3 sm:p-6 flex items-start justify-center"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded-3xl max-w-3xl w-full shadow-2xl border border-slate-200 overflow-hidden my-2"
+      >
+        {/* شريط تحكم علوي ثابت لا يختفي أبداً ويختفي عند الطباعة */}
+        <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-xs flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-3.5 print:hidden">
           <div className="flex items-center gap-2">
-            <Award className="w-5 h-5 text-[#10B981]" />
-            <h3 className="font-black text-base text-[#1E3A8A]">معاينة وطباعة شهادة التفوق</h3>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="px-4 py-2 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-xs flex items-center gap-1.5 cursor-pointer"
-            >
-              <Printer className="w-4 h-4" />
-              <span>طباعة / حفظ الشهادة PDF</span>
-            </button>
             <button
               type="button"
               onClick={onClose}
-              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
+              className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-rose-100 text-slate-800 hover:text-rose-700 font-black text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
             >
-              <X className="w-5 h-5" />
+              <ArrowRight className="w-4 h-4" />
+              <span>رجوع / إغلاق</span>
             </button>
+            <span className="font-black text-sm text-[#1E3A8A] hidden sm:inline">
+              شهادة تقدير وتفوق
+            </span>
           </div>
+
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="px-4 py-2 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-sm cursor-pointer"
+          >
+            <Printer className="w-4 h-4" />
+            <span>طباعة / حفظ الشهادة PDF</span>
+          </button>
         </div>
 
-        <div
-          id="printable-certificate-sheet"
-          className="bg-gradient-to-br from-amber-50/60 via-white to-blue-50/50 border-8 border-double border-[#1E3A8A] rounded-2xl p-8 sm:p-12 text-center space-y-6 relative overflow-hidden"
-        >
-          <div className="flex items-center justify-between gap-4 border-b-2 border-amber-300/70 pb-4">
-            <div className="text-right">
-              {teacherProfile.centerName && (
-                <div className="text-xs font-extrabold text-slate-600">{teacherProfile.centerName}</div>
+        {/* جسم الشهادة بتصميم رسمي فاخر */}
+        <div className="p-4 sm:p-7 bg-slate-100">
+          <div
+            id="printable-certificate-sheet"
+            className="bg-gradient-to-b from-[#FFFDF7] via-white to-[#F8FAFC] border-[10px] border-double border-[#1E3A8A] outline-2 outline-amber-500 -outline-offset-8 rounded-2xl p-7 sm:p-12 text-center space-y-6 relative shadow-inner"
+          >
+            {/* ترويسة الشهادة */}
+            <div className="flex items-center justify-between gap-4 border-b-2 border-amber-400/60 pb-5">
+              <div className="text-right space-y-1">
+                {teacherProfile.centerName && (
+                  <div className="text-xs font-black text-amber-800 bg-amber-100/80 px-2.5 py-0.5 rounded-md inline-block">
+                    {teacherProfile.centerName}
+                  </div>
+                )}
+                <div className="text-base font-black text-[#1E3A8A]">{teacherDisplay}</div>
+                <div className="text-xs font-bold text-slate-600">
+                  مادة: {teacherProfile.subject || exam.gradeLevel}
+                </div>
+              </div>
+
+              {teacherProfile.logoDataUrl ? (
+                <img
+                  src={teacherProfile.logoDataUrl}
+                  alt="Logo"
+                  className="w-16 h-16 object-contain rounded-2xl border-2 border-amber-400 bg-white p-1 shadow-xs"
+                />
+              ) : (
+                <div className="w-16 h-16 rounded-full bg-gradient-to-br from-amber-100 to-amber-200 border-2 border-amber-500 flex items-center justify-center text-amber-800 shadow-xs">
+                  <Trophy className="w-8 h-8" />
+                </div>
               )}
-              <div className="text-sm font-black text-[#1E3A8A]">{teacherDisplay}</div>
-              <div className="text-xs font-bold text-slate-600">
-                مادة: {teacherProfile.subject || exam.gradeLevel}
+            </div>
+
+            {/* عنوان الشهادة */}
+            <div className="space-y-2.5 pt-1">
+              <div className="inline-flex items-center gap-1.5 px-4 py-1 rounded-full bg-amber-100 text-amber-900 font-black text-xs border border-amber-300">
+                <Award className="w-4 h-4 text-amber-700" />
+                <span>وسام التميز والتفوق الدراسي</span>
               </div>
+              <h2 className="text-3xl sm:text-4xl font-black text-[#1E3A8A] tracking-tight">
+                شهادة تقدير وتفوق علمي
+              </h2>
             </div>
 
-            {teacherProfile.logoDataUrl ? (
-              <img
-                src={teacherProfile.logoDataUrl}
-                alt="Logo"
-                className="w-16 h-16 object-contain rounded-xl border border-amber-200 bg-white p-1"
-              />
-            ) : (
-              <div className="w-14 h-14 rounded-full bg-amber-100 border-2 border-amber-400 flex items-center justify-center text-amber-700">
-                <Trophy className="w-7 h-7" />
+            {/* نص التهنئة */}
+            <div className="space-y-4 text-slate-700 max-w-xl mx-auto leading-loose">
+              <p className="text-sm sm:text-base font-bold">
+                يسرّ <strong className="text-[#1E3A8A]">{teacherDisplay}</strong> أن يتقدم بخالص التهنئة والتقدير إلى الطالب/ة المتفوق/ة:
+              </p>
+
+              <div className="py-3 px-6 rounded-2xl bg-gradient-to-l from-blue-50 via-white to-amber-50 border-2 border-amber-400 text-2xl sm:text-3xl font-black text-[#1E3A8A] shadow-xs">
+                {student.studentName}
               </div>
-            )}
-          </div>
 
-          <div className="space-y-2 pt-2">
-            <div className="inline-block px-4 py-1 rounded-full bg-amber-100 text-amber-900 font-black text-xs border border-amber-300">
-              تقدير وتكريم للمتفوقين
+              <p className="text-sm sm:text-base font-bold leading-relaxed">
+                وذلك لحصوله على{' '}
+                <span className="px-2.5 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 font-black">
+                  الدرجة النهائية ({total} من {maxTotal})
+                </span>{' '}
+                في <strong className="text-[#1E3A8A]">{exam.title}</strong> ({exam.gradeLevel})، متمنين له دوام التفوق والنجاح.
+              </p>
             </div>
-            <h2 className="text-3xl sm:text-4xl font-black text-[#1E3A8A] tracking-tight">
-              شهادة تقدير وتفوق علمي
-            </h2>
-          </div>
 
-          <div className="space-y-3 text-slate-700 max-w-xl mx-auto leading-loose">
-            <p className="text-sm sm:text-base font-bold">
-              يسرّ <strong className="text-[#1E3A8A]">{teacherDisplay}</strong> أن يتقدم بخالص التهنئة والتقدير إلى الطالب/ة المتفوق/ة:
-            </p>
-            <div className="py-2 px-6 rounded-2xl bg-white border-2 border-[#10B981] text-2xl sm:text-3xl font-black text-slate-900 shadow-2xs">
-              {student.studentName}
-            </div>
-            <p className="text-sm sm:text-base font-bold">
-              وذلك لحصوله على <strong className="text-emerald-700">الدرجة النهائية ({total} من {maxTotal})</strong> في{' '}
-              <strong className="text-[#1E3A8A]">{exam.title}</strong> ({exam.gradeLevel})، متمنين له دوام التميز والنجاح.
-            </p>
-          </div>
+            {/* التذييل والتوقيع */}
+            <div className="grid grid-cols-3 items-center gap-4 pt-6 border-t-2 border-amber-400/50 text-xs font-extrabold text-slate-700">
+              <div className="space-y-1">
+                <div className="text-slate-400">تاريخ الإصدار</div>
+                <div className="font-bold text-slate-800">{new Date().toLocaleDateString('ar-EG')}</div>
+              </div>
 
-          <div className="grid grid-cols-2 gap-6 pt-6 border-t border-slate-200 text-xs font-extrabold text-slate-700">
-            <div className="space-y-1">
-              <div className="text-slate-400">تاريخ الإصدار</div>
-              <div>{new Date().toLocaleDateString('ar-EG')}</div>
-            </div>
-            <div className="space-y-1">
-              <div className="text-slate-400">توقيع المعلم</div>
-              <div className="text-[#1E3A8A] font-black">{teacherDisplay}</div>
+              <div className="flex justify-center">
+                <div className="w-16 h-16 rounded-full border-2 border-dashed border-amber-500 bg-amber-50/70 flex flex-col items-center justify-center text-[10px] font-black text-amber-800 leading-tight">
+                  <span>معتمد</span>
+                  <span>100%</span>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="text-slate-400">توقيع المعلم</div>
+                <div className="text-[#1E3A8A] font-black">{teacherDisplay}</div>
+              </div>
             </div>
           </div>
         </div>
