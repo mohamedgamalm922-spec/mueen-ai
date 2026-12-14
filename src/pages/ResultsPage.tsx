@@ -1,13 +1,12 @@
 import React, { useState } from 'react';
 import {
   Award,
+  ChevronDown,
   FileSpreadsheet,
   Lock,
-  Printer,
-  Send,
-  Sparkles,
-  X
+  Send
 } from 'lucide-react';
+import { CertificateModal } from '../components/CertificateModal';
 import { useAuth } from '../context/AuthContext';
 import { exportSubmissionsToExcel } from '../lib/exporters';
 import { Submission } from '../types';
@@ -78,7 +77,7 @@ export function ResultsPage({
     const total = sub.objectiveScore + sub.essayScore;
     const maxTotal = sub.maxObjectiveScore + sub.maxEssayScore;
     const pct = maxTotal > 0 ? Math.round((total / maxTotal) * 100) : 0;
-    const weakLine = sub.weakTopics.length
+    const weakLine = sub.weakTopics?.length
       ? `\nنقاط تحتاج لمراجعة: ${sub.weakTopics.join('، ')}`
       : '\nتقييم المعلم: مستوى ممتاز ومتميز، بارك الله فيه.';
 
@@ -90,7 +89,7 @@ export function ResultsPage({
       } / ${teacher?.fullName || ''}`
     );
 
-    const cleanPhone = sub.parentPhone.replace(/\D/g, '');
+    const cleanPhone = (sub.parentPhone || '').replace(/\D/g, '');
     const waPhone = cleanPhone.startsWith('0') ? `2${cleanPhone}` : cleanPhone;
     const url = waPhone
       ? `https://wa.me/${waPhone}?text=${text}`
@@ -99,6 +98,14 @@ export function ResultsPage({
   };
 
   const handleOpenCertificate = (sub: Submission) => {
+    const total = sub.objectiveScore + sub.essayScore;
+    const maxTotal = sub.maxObjectiveScore + sub.maxEssayScore;
+
+    if (maxTotal <= 0 || total < maxTotal) {
+      showToast('شهادة التقدير مخصصة للطلاب الحاصلين على الدرجة النهائية فقط.', 'error');
+      return;
+    }
+
     if (plan === 'free') {
       const msg =
         'إصدار شهادات التفوق والتقدير للطلاب متاح في الباقة الشهرية وباقة الترم.';
@@ -122,19 +129,22 @@ export function ResultsPage({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
             {exams.length > 1 && (
-              <select
-                value={currentExam.id}
-                onChange={(e) => onSelectExamId(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-extrabold"
-              >
-                {exams.map((ex) => (
-                  <option key={ex.id} value={ex.id}>
-                    {ex.title}
-                  </option>
-                ))}
-              </select>
+              <div className="relative">
+                <select
+                  value={currentExam.id}
+                  onChange={(e) => onSelectExamId(e.target.value)}
+                  className="appearance-none bg-white text-[#1E3A8A] pl-9 pr-4 py-2.5 rounded-xl border border-slate-300 hover:border-[#1E3A8A] focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 text-xs font-extrabold shadow-2xs cursor-pointer transition-colors"
+                >
+                  {exams.map((ex) => (
+                    <option key={ex.id} value={ex.id} className="bg-white text-slate-900">
+                      {ex.title}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-[#1E3A8A] pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+              </div>
             )}
 
             <button
@@ -187,7 +197,7 @@ export function ResultsPage({
                   {examSubmissions.map((sub, idx) => {
                     const total = sub.objectiveScore + sub.essayScore;
                     const maxTotal = sub.maxObjectiveScore + sub.maxEssayScore;
-                    const isTop = maxTotal > 0 && total / maxTotal >= 0.85;
+                    const isFullMark = maxTotal > 0 && total === maxTotal;
 
                     return (
                       <tr key={sub.id} className="hover:bg-blue-50/30 transition-colors">
@@ -226,7 +236,7 @@ export function ResultsPage({
                                     )
                                   )
                                 }
-                                className="w-16 px-2 py-1 rounded-lg border border-slate-300 text-center font-mono font-bold text-xs"
+                                className="w-16 px-2 py-1 rounded-lg border border-slate-300 bg-white text-slate-900 text-center font-mono font-bold text-xs"
                               />
                               <span className="text-xs text-slate-500">/ {sub.maxEssayScore}</span>
                             </div>
@@ -237,7 +247,7 @@ export function ResultsPage({
                         <td className="p-4">
                           <span
                             className={`px-3 py-1 rounded-xl font-black text-xs ${
-                              isTop
+                              isFullMark
                                 ? 'bg-emerald-100 text-emerald-900'
                                 : 'bg-blue-50 text-[#1E3A8A]'
                             }`}
@@ -246,7 +256,7 @@ export function ResultsPage({
                           </span>
                         </td>
                         <td className="p-4 text-xs text-slate-600 max-w-xs">
-                          {sub.weakTopics.length > 0 ? (
+                          {sub.weakTopics && sub.weakTopics.length > 0 ? (
                             sub.weakTopics.join('، ')
                           ) : (
                             <span className="text-emerald-700 font-bold">ممتاز - لا يوجد</span>
@@ -268,19 +278,21 @@ export function ResultsPage({
                               <span>واتساب</span>
                             </button>
 
-                            <button
-                              type="button"
-                              onClick={() => handleOpenCertificate(sub)}
-                              title="إصدار شهادة تقدير وتفوق"
-                              className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-xs flex items-center gap-1 cursor-pointer"
-                            >
-                              {plan === 'free' ? (
-                                <Lock className="w-3 h-3 text-amber-600" />
-                              ) : (
-                                <Award className="w-3 h-3" />
-                              )}
-                              <span>شهادة</span>
-                            </button>
+                            {isFullMark && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenCertificate(sub)}
+                                title="إصدار شهادة تقدير وتفوق للحاصل على الدرجة النهائية"
+                                className="px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-xs flex items-center gap-1 cursor-pointer"
+                              >
+                                {plan === 'free' ? (
+                                  <Lock className="w-3 h-3 text-amber-600" />
+                                ) : (
+                                  <Award className="w-3 h-3" />
+                                )}
+                                <span>شهادة</span>
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -292,80 +304,22 @@ export function ResultsPage({
           )}
         </div>
 
-        {/* نافذة شهادة التفوق القابلة للطباعة */}
+        {/* نافذة شهادة التفوق والتقدير الفاخرة */}
         {certificateStudent && (
-          <div
-            onClick={() => setCertificateStudent(null)}
-            className="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-xs flex items-center justify-center p-4"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-3xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl space-y-5"
-            >
-              <div className="flex items-center justify-between print:hidden">
-                <h3 className="font-black text-base text-[#1E3A8A] flex items-center gap-2">
-                  <Sparkles className="w-5 h-5 text-[#10B981]" />
-                  <span>شهادة تقدير وتفوق</span>
-                </h3>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    className="px-4 py-2 rounded-xl bg-[#1E3A8A] text-white font-black text-xs flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Printer className="w-4 h-4" />
-                    <span>طباعة / حفظ PDF</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCertificateStudent(null)}
-                    className="p-2 rounded-xl bg-slate-100 hover:bg-rose-100 text-slate-700 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div
-                id="printable-exam-sheet"
-                className="border-8 border-double border-[#1E3A8A] rounded-2xl p-8 text-center space-y-5 bg-gradient-to-b from-amber-50/40 via-white to-blue-50/30"
-              >
-                {teacher?.logoUrl && (
-                  <img
-                    src={teacher.logoUrl}
-                    alt="Logo"
-                    className="w-16 h-16 object-contain mx-auto"
-                  />
-                )}
-                <div className="text-xs font-extrabold text-slate-600">
-                  {teacher?.centerName || 'منصة مُعِين التعليمية'}
-                </div>
-                <h2 className="text-3xl font-black text-[#1E3A8A]">شهادة تقدير وتفوق</h2>
-                <p className="text-sm text-slate-700">
-                  يتقدم <strong>{teacher?.title || 'أستاذ'} / {teacher?.fullName}</strong> بخالص
-                  التهنئة والتقدير إلى الطالب/ة المتفوق/ة:
-                </p>
-                <div className="text-2xl sm:text-3xl font-black text-emerald-700 py-2 border-y-2 border-amber-300">
-                  {certificateStudent.studentName}
-                </div>
-                <p className="text-sm text-slate-700 leading-relaxed">
-                  وذلك لحصوله/ها على درجة{' '}
-                  <strong>
-                    {certificateStudent.objectiveScore + certificateStudent.essayScore} من{' '}
-                    {certificateStudent.maxObjectiveScore + certificateStudent.maxEssayScore}
-                  </strong>{' '}
-                  في <strong>{currentExam.title}</strong> — مادة{' '}
-                  <strong>{teacher?.subject || 'المادة الدراسية'}</strong>.
-                </p>
-                <div className="pt-4 flex items-center justify-between text-xs font-extrabold text-slate-700 px-4">
-                  <div>التاريخ: {new Date().toLocaleDateString('ar-EG')}</div>
-                  <div>
-                    توقيع المعلم: {teacher?.title || 'أستاذ'} / {teacher?.fullName}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
+          <CertificateModal
+            studentName={certificateStudent.studentName}
+            score={certificateStudent.objectiveScore + certificateStudent.essayScore}
+            maxScore={
+              certificateStudent.maxObjectiveScore + certificateStudent.maxEssayScore
+            }
+            examTitle={currentExam.title}
+            subject={teacher?.subject}
+            teacherName={teacher?.fullName || ''}
+            teacherTitle={teacher?.title || 'أستاذ'}
+            centerName={teacher?.centerName}
+            logoUrl={teacher?.logoUrl}
+            onClose={() => setCertificateStudent(null)}
+          />
         )}
       </div>
     </div>

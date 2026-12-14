@@ -22,17 +22,25 @@ import {
       .trim();
   }
   
-  function dataUrlToUint8Array(dataUrl: string): Uint8Array | null {
+  function parseDataUrlImage(
+    dataUrl?: string
+  ): { bytes: Uint8Array; type: 'png' | 'jpg' } | null {
     try {
       if (!dataUrl || !dataUrl.startsWith('data:image/')) return null;
-      const base64 = dataUrl.split(',')[1];
-      if (!base64) return null;
+      const [header, base64] = dataUrl.split(',');
+      if (!header || !base64) return null;
+  
+      let type: 'png' | 'jpg' | null = null;
+      if (header.includes('image/png')) type = 'png';
+      else if (header.includes('image/jpeg') || header.includes('image/jpg')) type = 'jpg';
+      else return null; // تجاهل صيغ SVG أو WebP غير المدعومة مباشرة في Word
+  
       const binary = atob(base64);
       const bytes = new Uint8Array(binary.length);
       for (let i = 0; i < binary.length; i++) {
         bytes[i] = binary.charCodeAt(i);
       }
-      return bytes;
+      return bytes.length > 0 ? { bytes, type } : null;
     } catch {
       return null;
     }
@@ -71,7 +79,10 @@ import {
     const blueBorder = { style: BorderStyle.SINGLE, size: 12, color: '1E3A8A' };
     const subtleBorder = { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' };
     const noBorder = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
-    const logoBytes = profile.logoUrl ? dataUrlToUint8Array(profile.logoUrl) : null;
+    const logoImage = parseDataUrlImage(profile.logoUrl);
+    const modelLetter = sanitizeXmlText(
+      (variant as any).modelLetter || variant.variantLetter || 'أ'
+    );
   
     const headerTable = new Table({
       width: { size: 10466, type: WidthType.DXA },
@@ -142,7 +153,7 @@ import {
                   spacing: { after: 60 },
                   children: [
                     new TextRun({
-                      text: `نموذج (${sanitizeXmlText(variant.modelLetter)})`,
+                      text: `نموذج (${modelLetter})`,
                       bold: true,
                       size: 26,
                       color: '1E3A8A',
@@ -160,16 +171,16 @@ import {
                     color: '0F172A'
                   })
                 }),
-                ...(logoBytes
+                ...(logoImage
                   ? [
                       new Paragraph({
                         alignment: AlignmentType.CENTER,
                         spacing: { before: 80 },
                         children: [
                           new ImageRun({
-                            data: logoBytes,
+                            data: logoImage.bytes,
                             transformation: { width: 52, height: 52 },
-                            type: 'png'
+                            type: logoImage.type
                           })
                         ]
                       })
@@ -228,7 +239,7 @@ import {
       ]
     });
   
-    const children: any[] = [
+    const children: (Paragraph | Table)[] = [
       headerTable,
       new Paragraph({
         alignment: AlignmentType.CENTER,
@@ -257,9 +268,10 @@ import {
       })
     ];
   
-    variant.objectiveQuestions.forEach((q) => {
+    (variant.objectiveQuestions || []).forEach((q: any, qIdx: number) => {
       const safeOptions = Array.isArray(q.options) ? q.options : [];
       const correctOptText = sanitizeXmlText(safeOptions[q.correctIndex] ?? safeOptions[0] ?? '');
+      const displayNum = q.displayNumber ?? qIdx + 1;
   
       children.push(
         new Paragraph({
@@ -268,7 +280,7 @@ import {
           spacing: { before: 140, after: 60 },
           children: [
             new TextRun({
-              text: `${q.displayNumber}- `,
+              text: `${displayNum}- `,
               bold: true,
               size: 22,
               color: '1E3A8A',
@@ -294,7 +306,7 @@ import {
   
       const optLabels = ['أ', 'ب', 'ج', 'د'];
       const choiceRuns: TextRun[] = [];
-      safeOptions.forEach((opt, idx) => {
+      safeOptions.forEach((opt: unknown, idx: number) => {
         const label = optLabels[idx] || String(idx + 1);
         choiceRuns.push(
           new TextRun({
@@ -310,17 +322,19 @@ import {
         );
       });
   
-      children.push(
-        new Paragraph({
-          alignment: AlignmentType.RIGHT,
-          bidirectional: true,
-          spacing: { after: 90 },
-          children: choiceRuns
-        })
-      );
+      if (choiceRuns.length > 0) {
+        children.push(
+          new Paragraph({
+            alignment: AlignmentType.RIGHT,
+            bidirectional: true,
+            spacing: { after: 90 },
+            children: choiceRuns
+          })
+        );
+      }
     });
   
-    if (variant.essayQuestions.length > 0) {
+    if ((variant.essayQuestions || []).length > 0) {
       children.push(
         new Paragraph({
           alignment: AlignmentType.RIGHT,
@@ -339,7 +353,8 @@ import {
         })
       );
   
-      variant.essayQuestions.forEach((eq) => {
+      variant.essayQuestions.forEach((eq: any, eIdx: number) => {
+        const displayNum = eq.displayNumber ?? (variant.objectiveQuestions?.length || 0) + eIdx + 1;
         children.push(
           new Paragraph({
             alignment: AlignmentType.RIGHT,
@@ -347,7 +362,7 @@ import {
             spacing: { before: 140, after: 80 },
             children: [
               new TextRun({
-                text: `${eq.displayNumber}- `,
+                text: `${displayNum}- `,
                 bold: true,
                 size: 22,
                 color: '1E3A8A',
@@ -356,7 +371,7 @@ import {
               }),
               ...buildBidiTextRuns(eq.text, { bold: true, size: 22, color: '0F172A' }),
               new TextRun({
-                text: `      [     / ${eq.points} ]`,
+                text: `      [     / ${eq.points ?? 2} ]`,
                 bold: true,
                 color: '1E3A8A',
                 size: 22,
@@ -367,7 +382,7 @@ import {
           })
         );
   
-        if (includeAnswerKey) {
+        if (includeAnswerKey && eq.modelAnswer) {
           children.push(
             new Paragraph({
               alignment: AlignmentType.RIGHT,
@@ -394,8 +409,7 @@ import {
         {
           properties: {
             page: {
-              margin: { top: 720, right: 720, bottom: 720, left: 720 },
-              textDirection: 'rlTb'
+              margin: { top: 720, right: 720, bottom: 720, left: 720 }
             }
           },
           children
@@ -403,18 +417,14 @@ import {
       ]
     });
   
-    const rawBlob = await Packer.toBlob(doc);
-    const docxBlob = new Blob([rawBlob], {
-      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-    });
-  
+    const docxBlob = await Packer.toBlob(doc);
     const url = URL.createObjectURL(docxBlob);
     const a = document.createElement('a');
     a.href = url;
     a.download = `${includeAnswerKey ? 'نموذج_اجابة_' : ''}${sanitizeXmlText(exam.title).replace(
       /\s+/g,
       '_'
-    )}_نموذج_${variant.modelLetter}.docx`;
+    )}_نموذج_${modelLetter}.docx`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -431,7 +441,7 @@ import {
       'درجة المقالي': `${s.essayScore} / ${s.maxEssayScore}`,
       'المجموع الكلي': s.objectiveScore + s.essayScore,
       'الدرجة النهائية من': s.maxObjectiveScore + s.maxEssayScore,
-      'نقاط الضعف والدروس للمراجعة': s.weakTopics.length ? s.weakTopics.join('، ') : 'ممتاز - لا يوجد',
+      'نقاط الضعف والدروس للمراجعة': s.weakTopics?.length ? s.weakTopics.join('، ') : 'ممتاز - لا يوجد',
       'وقت الرصد': s.submittedAt
     }));
   

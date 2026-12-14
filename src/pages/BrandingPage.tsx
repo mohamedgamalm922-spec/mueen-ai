@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { CheckCircle2, Upload } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Upload } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { compressLogoImage } from '../lib/fileParser';
 import { ExamHeaderRender } from '../components/ExamHeaderRender';
@@ -29,7 +29,7 @@ export function BrandingPage({ onSaved, showToast }: BrandingPageProps) {
       setCenterName(teacher.centerName || '');
       setPhone(teacher.phone || '');
       setLogoUrl(teacher.logoUrl || '');
-      setHeaderStyle(teacher.headerStyle || 'modern');
+      setHeaderStyle((teacher.headerStyle as HeaderStyleType) || 'modern');
     }
   }, [teacher]);
 
@@ -67,6 +67,9 @@ export function BrandingPage({ onSaved, showToast }: BrandingPageProps) {
     }
   };
 
+  const inputBaseClass =
+    'w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-900 placeholder:text-slate-400 text-sm focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15 focus:outline-none transition-colors';
+
   return (
     <div className="w-full px-4 sm:px-8 lg:px-14 py-8 space-y-8">
       <div>
@@ -78,22 +81,27 @@ export function BrandingPage({ onSaved, showToast }: BrandingPageProps) {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        <div className="lg:col-span-7 bg-white rounded-2xl p-6 border border-slate-200 shadow-2xs space-y-5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        {/* نموذج بيانات المدرس */}
+        <div className="lg:col-span-6 bg-white rounded-2xl p-6 border border-slate-200 shadow-2xs space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">اللقب</label>
-              <select
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-bold focus:border-[#1E3A8A] focus:outline-none"
-              >
-                <option value="أستاذ">أستاذ</option>
-                <option value="مستر">مستر</option>
-                <option value="دكتور">دكتور</option>
-                <option value="مهندس">مهندس</option>
-              </select>
+              <div className="relative">
+                <select
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  className="appearance-none w-full pl-9 pr-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-900 text-sm font-bold focus:border-[#1E3A8A] focus:ring-2 focus:ring-[#1E3A8A]/15 focus:outline-none cursor-pointer"
+                >
+                  <option value="أستاذ" className="bg-white text-slate-900">أستاذ</option>
+                  <option value="مستر" className="bg-white text-slate-900">مستر</option>
+                  <option value="دكتور" className="bg-white text-slate-900">دكتور</option>
+                  <option value="مهندس" className="bg-white text-slate-900">مهندس</option>
+                </select>
+                <ChevronDown className="w-4 h-4 text-slate-500 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+              </div>
             </div>
+
             <div className="sm:col-span-2">
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
                 اسم المدرس بالكامل
@@ -103,7 +111,7 @@ export function BrandingPage({ onSaved, showToast }: BrandingPageProps) {
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="اكتب اسمك كما سيظهر في الورقة"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold focus:border-[#1E3A8A] focus:outline-none"
+                className={`${inputBaseClass} font-bold`}
               />
             </div>
           </div>
@@ -118,7 +126,7 @@ export function BrandingPage({ onSaved, showToast }: BrandingPageProps) {
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
                 placeholder="مثال: الأحياء / الفيزياء"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:border-[#1E3A8A] focus:outline-none"
+                className={`${inputBaseClass} font-semibold`}
               />
             </div>
             <div>
@@ -130,7 +138,7 @@ export function BrandingPage({ onSaved, showToast }: BrandingPageProps) {
                 value={centerName}
                 onChange={(e) => setCenterName(e.target.value)}
                 placeholder="اتركه فارغاً أو اكتب اسم السنتر"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:border-[#1E3A8A] focus:outline-none"
+                className={`${inputBaseClass} font-semibold`}
               />
             </div>
           </div>
@@ -145,7 +153,7 @@ export function BrandingPage({ onSaved, showToast }: BrandingPageProps) {
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               placeholder="010XXXXXXXX"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold text-left focus:border-[#1E3A8A] focus:outline-none"
+              className={`${inputBaseClass} font-mono font-bold text-left`}
             />
           </div>
 
@@ -215,7 +223,8 @@ export function BrandingPage({ onSaved, showToast }: BrandingPageProps) {
           </button>
         </div>
 
-        <div className="lg:col-span-5 space-y-3">
+        {/* المعاينة الحية لرأس الورقة */}
+        <div className="lg:col-span-6 space-y-3">
           <div className="text-xs font-extrabold text-slate-600">
             معاينة حية لشكل رأس الورقة (
             {headerStyle === 'modern'
@@ -225,7 +234,7 @@ export function BrandingPage({ onSaved, showToast }: BrandingPageProps) {
               : 'موفر للحبر'}
             ):
           </div>
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+          <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <ExamHeaderRender
               profile={{ title, fullName, subject, centerName, phone, logoUrl, headerStyle }}
               exam={{ id: '101', title: 'اختبار الشهر الأول', gradeLevel: 'الصف الأول الثانوي' }}
