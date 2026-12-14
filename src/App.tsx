@@ -335,6 +335,12 @@ export default function App() {
   const [navHistory, setNavHistory] = useState<string[]>([]);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
+  // Admin Mobile Activation Panel States
+  const [showAdminPanel, setShowAdminPanel] = useState(false);
+  const [adminTargetEmail, setAdminTargetEmail] = useState('');
+  const [adminTargetPlan, setAdminTargetPlan] = useState<'monthly' | 'term'>('monthly');
+  const [isActivatingTeacher, setIsActivatingTeacher] = useState(false);
+
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const showToast = useCallback((message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
@@ -406,7 +412,8 @@ export default function App() {
         name: teacherRow.full_name,
         subject: teacherRow.subject,
         plan: activePlan,
-        planExpiresAt: teacherRow.plan_expires_at
+        planExpiresAt: teacherRow.plan_expires_at,
+        isAdmin: Boolean(teacherRow.is_admin)
       });
 
       setTeacherProfile(prev => ({
@@ -501,6 +508,28 @@ export default function App() {
 
   const currentPlanMaxExams = examsLimit || PLAN_LIMITS[plan]?.maxExams || 3;
   const remainingExamsCount = Math.max(0, currentPlanMaxExams - userExamsCreatedCount);
+
+  // ADMIN DIRECT ACTIVATION FROM MOBILE (via Supabase RPC 'admin_activate_teacher')
+  const handleAdminDirectActivate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminTargetEmail.trim()) return;
+    setIsActivatingTeacher(true);
+    try {
+      const { data, error } = await supabase.rpc('admin_activate_teacher', {
+        target_email: adminTargetEmail.trim(),
+        plan_type: adminTargetPlan
+      });
+      if (error || !data?.success) {
+        showToast(data?.error || error?.message || 'فشل تفعيل الحساب', 'error');
+        return;
+      }
+      showToast(data.message);
+      setAdminTargetEmail('');
+      setShowAdminPanel(false);
+    } finally {
+      setIsActivatingTeacher(false);
+    }
+  };
 
   // SERVER-SIDE ACTIVATION CODE VERIFICATION (via Supabase Edge Function 'verify-code')
   const handleActivatePlanByCode = async (rawCode: string) => {
@@ -895,6 +924,19 @@ export default function App() {
                     <KeyRound className="w-3.5 h-3.5" />
                     <span>{plan === 'free' ? 'ترقية الباقة أو إدخال كود التفعيل' : 'تجديد الباقة / إدخال كود'}</span>
                   </button>
+
+                  {authUser?.isAdmin && (
+                    <button
+                      onClick={() => {
+                        setIsDrawerOpen(false);
+                        setShowAdminPanel(true);
+                      }}
+                      className="w-full mt-1.5 py-2 px-3 rounded-lg bg-[#1E3A8A] hover:bg-blue-800 text-white font-black text-[11px] flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#10B981]" />
+                      <span>إدارة الاشتراكات (تفعيل فوري)</span>
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
@@ -1085,6 +1127,80 @@ export default function App() {
           onActivateCode={handleActivatePlanByCode}
           onClose={() => setCheckoutPlan(null)}
         />
+      )}
+
+      {/* Admin Direct Activation Modal (Mobile-Friendly) */}
+      {showAdminPanel && authUser?.isAdmin && (
+        <div
+          onClick={() => setShowAdminPanel(false)}
+          className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleAdminDirectActivate}
+            className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-[#10B981]" />
+                <h3 className="font-black text-base text-[#1E3A8A]">تفعيل اشتراك معلم (من الموبايل)</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAdminPanel(false)}
+                className="p-1.5 rounded-lg bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">البريد الإلكتروني للمعلم:</label>
+              <input
+                type="email"
+                required
+                dir="ltr"
+                value={adminTargetEmail}
+                onChange={(e) => setAdminTargetEmail(e.target.value)}
+                placeholder="teacher@example.com"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold text-left focus:border-[#1E3A8A] focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setAdminTargetPlan('monthly')}
+                className={`py-2.5 px-2 rounded-xl text-xs font-black border-2 transition-all cursor-pointer ${
+                  adminTargetPlan === 'monthly'
+                    ? 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A]'
+                    : 'border-slate-200 text-slate-600'
+                }`}
+              >
+                الباقة الشهرية (35 امتحان)
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdminTargetPlan('term')}
+                className={`py-2.5 px-2 rounded-xl text-xs font-black border-2 transition-all cursor-pointer ${
+                  adminTargetPlan === 'term'
+                    ? 'border-[#10B981] bg-emerald-50 text-emerald-900'
+                    : 'border-slate-200 text-slate-600'
+                }`}
+              >
+                باقة الترم (150 امتحان)
+              </button>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isActivatingTeacher}
+              className="w-full py-3.5 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-xs sm:text-sm shadow-sm cursor-pointer disabled:opacity-60"
+            >
+              {isActivatingTeacher ? 'جاري التفعيل...' : 'تفعيل الباقة الآن فوراً'}
+            </button>
+          </form>
+        </div>
       )}
 
       {/* Full-Width Footer */}
