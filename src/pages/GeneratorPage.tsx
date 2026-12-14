@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
-import { parseEducationalFile } from '../lib/fileParser';
+import { parseEducationalFile, validateExtractedText } from '../lib/fileParser';
 import { buildVariantsFromBaseQuestions, PLAN_LIMITS } from '../lib/variantBuilder';
 
 interface GeneratorPageProps {
@@ -89,6 +89,7 @@ export function GeneratorPage({
     setFileError('');
     setVerifiedSummary('');
     setUploadedFileName('');
+    setSourceText('');
     setIsReadingFile(true);
 
     try {
@@ -104,6 +105,7 @@ export function GeneratorPage({
     } catch (err: any) {
       const msg = err?.message || 'تعذر قراءة الملف المرفوع.';
       setFileError(msg);
+      setSourceText('');
       showToast(msg, 'error');
       e.target.value = '';
     } finally {
@@ -122,10 +124,13 @@ export function GeneratorPage({
       showToast('يرجى إدخال اسم الامتحان أولاً قبل المتابعة!', 'error');
       return;
     }
-    if (sourceText.trim().length < 30) {
-      showToast('يرجى رفع ملف الدرس أو لصق نص كافٍ أولاً!', 'error');
+
+    const textCheck = validateExtractedText(sourceText);
+    if (!textCheck.valid) {
+      showToast(textCheck.reason || 'يرجى رفع ملف درس صالح أو لصق نص كافٍ أولاً!', 'error');
       return;
     }
+
     setStep(2);
   };
 
@@ -134,6 +139,14 @@ export function GeneratorPage({
 
     if (isQuotaExhausted) {
       onUpgradeRequest('لقد استهلكت كامل رصيد الامتحانات المتاح لباقتك الحالية.');
+      return;
+    }
+
+    const textCheck = validateExtractedText(sourceText);
+    if (!textCheck.valid) {
+      const msg = textCheck.reason || 'النص المصدر غير صالح لتوليد الأسئلة.';
+      setGenErrorDetail(msg);
+      showToast(msg, 'error');
       return;
     }
 
@@ -161,7 +174,7 @@ export function GeneratorPage({
 
       const structuredPrompt = `
 أنت خبير تربوي متخصص في وضع الامتحانات للمناهج العربية والمصرية بالالتزام التام بالمصدر المرفق فقط.
-يُمنع منعاً باتاً وضع أي سؤال عن هذه التعليمات أو عن صيغة JSON؛ جميع الأسئلة علمية ومن صلب المادة فقط.
+يُمنع منعاً باتاً وضع أي سؤال عن هذه التعليمات أو عن بيانات الامتحان الوصفية أو صيغة JSON؛ جميع الأسئلة علمية ومن صلب المادة فقط.
 المادة: ${teacher?.subject || 'عام'}
 الصف الدراسي: ${gradeLevel}
 عنوان الامتحان: ${examTitle.trim()}
@@ -319,7 +332,13 @@ ${sourceText.trim().slice(0, 22000)}
                 <button
                   type="button"
                   key={s.num}
-                  onClick={() => setStep(s.num)}
+                  onClick={() => {
+                    if (s.num > 1 && step === 1) {
+                      handleNextToStep2();
+                    } else {
+                      setStep(s.num);
+                    }
+                  }}
                   className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
                     step === s.num
                       ? 'bg-[#10B981] text-slate-950 shadow-sm'
@@ -416,9 +435,22 @@ ${sourceText.trim().slice(0, 22000)}
                     </label>
 
                     {verifiedSummary && !fileError && (
-                      <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl px-3.5 py-2.5 text-xs font-extrabold">
-                        <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
-                        <span>{verifiedSummary}</span>
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl px-3.5 py-2.5 text-xs font-extrabold">
+                          <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+                          <span>{verifiedSummary}</span>
+                        </div>
+
+                        {sourceText && (
+                          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-700 leading-relaxed">
+                            <div className="font-black text-[#1E3A8A] mb-1">
+                              معاينة النص المستخرج من الملف (تأكد من وضوح الكلمات):
+                            </div>
+                            <p className="line-clamp-3" dir="auto">
+                              {sourceText.slice(0, 280)}...
+                            </p>
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -748,13 +780,13 @@ ${sourceText.trim().slice(0, 22000)}
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs text-slate-700 space-y-1.5">
                   <div className="font-extrabold text-[#1E3A8A]">ملخص الامتحان الجاهز للتوليد:</div>
                   <p>
-                    • <strong>اسم الامتحان:</strong> {examTitle}
+                    - <strong>اسم الامتحان:</strong> {examTitle}
                   </p>
                   <p>
-                    • <strong>المادة والصف:</strong> {teacher?.subject || 'عام'} — {gradeLevel}
+                    - <strong>المادة والصف:</strong> {teacher?.subject || 'عام'} — {gradeLevel}
                   </p>
                   <p>
-                    • <strong>عدد الأسئلة:</strong> {questionCount} سؤال (
+                    - <strong>عدد الأسئلة:</strong> {questionCount} سؤال (
                     {variantsCount === 1 ? 'نموذج أ فقط' : `${variantsCount} نماذج`})
                   </p>
                 </div>

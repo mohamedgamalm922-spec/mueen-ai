@@ -1,49 +1,49 @@
 export type PlanType = 'free' | 'monthly' | 'term';
-export type HeaderStyleType = 'modern' | 'classic' | 'minimal';
+
+export type HeaderStyle = 'modern' | 'classic' | 'official' | 'minimal';
 
 export interface TeacherProfile {
   id: string;
   email: string;
   fullName: string;
-  title: string;
-  subject: string;
-  centerName: string;
-  phone: string;
-  logoUrl: string;
-  headerStyle: HeaderStyleType;
+  title?: string;
+  subject?: string;
+  centerName?: string;
+  phone?: string;
+  logoUrl?: string;
+  headerStyle?: HeaderStyle | string;
   plan: PlanType;
   examsLimit: number;
   examsCreatedCount: number;
-  planExpiresAt: string | null;
-  isAdmin: boolean;
+  planExpiresAt?: string | null;
+  isAdmin?: boolean;
+  createdAt?: string;
 }
 
 export interface ObjectiveQuestion {
-  id: string;
-  displayNumber: number;
+  id?: string;
   text: string;
   type: 'mcq' | 'tf';
   options: string[];
   correctIndex: number;
-  points: number;
-  reference: string;
-  topic: string;
+  points?: number;
+  reference?: string;
+  topic?: string;
 }
 
 export interface EssayQuestion {
-  id: string;
-  displayNumber: number;
+  id?: string;
   text: string;
-  points: number;
-  modelAnswer: string;
+  points?: number;
+  modelAnswer?: string;
+  reference?: string;
+  topic?: string;
 }
 
 export interface ExamVariant {
-  modelLetter: string;
+  variantLetter: string; // 'أ' | 'ب' | 'ج'
   objectiveQuestions: ObjectiveQuestion[];
   essayQuestions: EssayQuestion[];
-  totalObjectivePoints: number;
-  totalEssayPoints: number;
 }
 
 export interface Exam {
@@ -51,8 +51,8 @@ export interface Exam {
   teacherId: string;
   title: string;
   gradeLevel: string;
-  presetUsed: string;
-  variants: Record<string, ExamVariant>;
+  presetUsed?: string;
+  variants: ExamVariant[];
   createdAt: string;
 }
 
@@ -60,12 +60,12 @@ export interface Submission {
   id: string;
   examId: string;
   studentName: string;
-  parentPhone: string;
+  parentPhone?: string;
   modelLetter: string;
   objectiveScore: number;
   maxObjectiveScore: number;
   essayScore: number;
   maxEssayScore: number;
-  weakTopics: string[];
+  weakTopics?: string[];
   submittedAt: string;
 }

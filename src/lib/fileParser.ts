@@ -1,127 +1,140 @@
 import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import JSZip from 'jszip';
 
-// ربط محرك قراءة PDF
-pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 /**
- * قراءة ملف PDF أو Word أو نصي واستخراج المحتوى بدقة مع أرقام الصفحات
+ * فحص جودة النص المستخرج للتأكد من أنه يحتوي على كلمات حقيقية
+ * وليس أرقام رموز خطوط (Glyph IDs) أو نصاً فارغاً من ملف مصوّر (Scan)
  */
+export function validateExtractedText(rawText: string): { valid: boolean; reason?: string } {
+  const cleaned = rawText.replace(/\s+/g, ' ').trim();
+  if (cleaned.length < 40) {
+    return {
+      valid: false,
+      reason: 'لم يتم العثور على نص قابل للقراءة في هذا الملف (يبدو أنه ملف مصوّر Scan أو صور فقط).'
+    };
+  }
+
+  // استخراج الكلمات التي تحتوي على حروف عربية أو إنجليزية حقيقية (3 حروف فأكثر)
+  const realWords = cleaned.match(/[\u0621-\u064Aa-zA-Z]{3,}/g) || [];
+  const digitsOnlyTokens = cleaned.match(/\b\d{2,}\b/g) || [];
+
+  // إذا كانت الأرقام أكثر من الكلمات الحقيقية أو عدد الكلمات الحقيقية قليل جداً
+  if (realWords.length < 15 || digitsOnlyTokens.length > realWords.length) {
+    return {
+      valid: false,
+      reason:
+        'تنبيه: ترميز الخطوط العربية في ملف الـ PDF هذا غير قياسي (يُستخرج كأرقام رموز بدلاً من كلمات). لحل ذلك: افتح الملف في Word واحفظه بصيغة (.docx) ثم ارفعه هنا، أو انسخ النص والصقه في تبويب "لصق نص الدرس".'
+    };
+  }
+
+  return { valid: true };
+}
+
 export async function parseEducationalFile(
   file: File,
-  maxAllowedPages: number
+  maxPdfPages: number
 ): Promise<{ text: string; pageCount: number }> {
   const name = file.name.toLowerCase();
 
-  // 1. الملفات النصية
-  if (name.endsWith('.txt') || name.endsWith('.md')) {
-    const text = (await file.text()).trim();
-    if (text.length < 30) {
-      throw new Error('الملف النصي قصير جداً أو فارغ.');
-    }
-    return { text: text.slice(0, 26000), pageCount: 1 };
+  if (name.endsWith('.txt')) {
+    const text = await file.text();
+    const check = validateExtractedText(text);
+    if (!check.valid) throw new Error(check.reason);
+    return { text: text.trim(), pageCount: 1 };
   }
 
-  const buffer = await file.arrayBuffer();
-
-  // 2. ملفات PDF
-  if (name.endsWith('.pdf') || file.type === 'application/pdf') {
-    const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
-    const totalPages = pdf.numPages;
-
-    if (totalPages > maxAllowedPages) {
-      throw new Error(
-        `عدد صفحات الملف (${totalPages} صفحة) يتجاوز الحد المسموح لباقتك (${maxAllowedPages} صفحة).`
-      );
-    }
-
-    const pagesText: string[] = [];
-    for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
-      const page = await pdf.getPage(pageNum);
-      const textContent = await page.getTextContent();
-      const pageStr = textContent.items
-        .map((item: any) => item.str)
-        .join(' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-
-      if (pageStr) {
-        pagesText.push(`[صفحة ${pageNum}]: ${pageStr}`);
-      }
-    }
-
-    const fullText = pagesText.join('\n\n').trim();
-    if (fullText.length < 30) {
-      throw new Error(
-        'هذا الملف عبارة عن صور ممسوحة ضوئياً (Scan) ولا يحتوي على نص قابل للقراءة.'
-      );
-    }
-
-    return { text: fullText.slice(0, 26000), pageCount: totalPages };
-  }
-
-  // 3. ملفات Word (.docx)
   if (name.endsWith('.docx')) {
-    const zip = await JSZip.loadAsync(buffer);
-    const docXmlFile = zip.file('word/document.xml');
-    if (!docXmlFile) {
-      throw new Error('ملف Word تالف أو غير مدعوم.');
+    const arrayBuffer = await file.arrayBuffer();
+    const zip = await JSZip.loadAsync(arrayBuffer);
+    const docXml = await zip.file('word/document.xml')?.async('string');
+    if (!docXml) {
+      throw new Error('تعذر قراءة محتوى ملف Word. تأكد أن الملف غير تالف.');
     }
-
-    const xmlText = await docXmlFile.async('text');
     const parser = new DOMParser();
-    const xmlDoc = parser.parseFromString(xmlText, 'application/xml');
+    const xmlDoc = parser.parseFromString(docXml, 'application/xml');
     const paragraphs = Array.from(xmlDoc.getElementsByTagName('w:p'));
-
-    const lines = paragraphs
+    const extracted = paragraphs
       .map((p) =>
         Array.from(p.getElementsByTagName('w:t'))
           .map((t) => t.textContent || '')
           .join('')
       )
-      .filter((line) => line.trim().length > 0);
+      .filter((line) => line.trim().length > 0)
+      .join('\n');
 
-    const fullText = lines.join('\n').trim();
-    if (fullText.length < 30) {
-      throw new Error('ملف Word فارغ أو لا يحتوي على نص كافٍ.');
-    }
-
-    return { text: fullText.slice(0, 26000), pageCount: 1 };
+    const check = validateExtractedText(extracted);
+    if (!check.valid) throw new Error(check.reason);
+    return { text: extracted.trim(), pageCount: 1 };
   }
 
-  throw new Error('صيغة الملف غير مدعومة. يرجى رفع ملف PDF أو Word (.docx) أو TXT.');
+  if (name.endsWith('.pdf')) {
+    const arrayBuffer = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    const totalPages = pdf.numPages;
+
+    if (totalPages > maxPdfPages) {
+      throw new Error(
+        `عدد صفحات الملف (${totalPages} صفحة) يتجاوز الحد المسموح لباقتك (${maxPdfPages} صفحة).`
+      );
+    }
+
+    const pagesText: string[] = [];
+    for (let i = 1; i <= totalPages; i++) {
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      const pageStrings = content.items
+        .map((item: any) => ('str' in item ? item.str : ''))
+        .join(' ');
+      if (pageStrings.trim()) {
+        pagesText.push(`[صفحة ${i}]\n${pageStrings.trim()}`);
+      }
+    }
+
+    const fullText = pagesText.join('\n\n');
+    const check = validateExtractedText(fullText);
+    if (!check.valid) {
+      throw new Error(check.reason);
+    }
+
+    return { text: fullText, pageCount: totalPages };
+  }
+
+  throw new Error('صيغة الملف غير مدعومة. يرجى رفع ملف PDF أو Word (.docx) أو ملف نصي (.txt).');
 }
 
-/**
- * ضغط وتصغير صورة شعار المدرس أو السنتر قبل حفظها في قاعدة البيانات
- */
-export function compressLogoImage(
+export async function compressLogoImage(
   file: File,
-  maxWidth = 250,
+  maxSize = 250,
   quality = 0.82
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = () => {
       const img = new Image();
       img.onload = () => {
         const canvas = document.createElement('canvas');
-        const scale = Math.min(1, maxWidth / img.width);
-        canvas.width = img.width * scale;
-        canvas.height = img.height * scale;
-
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('فشل معالجة الصورة'));
-          return;
+        let { width, height } = img;
+        if (width > height && width > maxSize) {
+          height = Math.round((height * maxSize) / width);
+          width = maxSize;
+        } else if (height > maxSize) {
+          width = Math.round((width * maxSize) / height);
+          height = maxSize;
         }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/webp', quality));
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return reject(new Error('Canvas error'));
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/png', quality));
       };
-      img.onerror = () => reject(new Error('ملف الصورة غير صالح'));
-      img.src = event.target?.result as string;
+      img.onerror = reject;
+      img.src = reader.result as string;
     };
-    reader.onerror = () => reject(new Error('تعذر قراءة ملف الصورة'));
+    reader.onerror = reject;
     reader.readAsDataURL(file);
   });
 }
