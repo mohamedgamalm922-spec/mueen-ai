@@ -1,0 +1,808 @@
+import React, { useState, useEffect } from 'react';
+import {
+  AlertCircle,
+  BookOpen,
+  CheckCircle2,
+  ChevronLeft,
+  FileText,
+  GraduationCap,
+  Lock,
+  MessageSquarePlus,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Upload
+} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { supabase } from '../lib/supabase';
+import { parseEducationalFile } from '../lib/fileParser';
+import { buildVariantsFromBaseQuestions, PLAN_LIMITS } from '../lib/variantBuilder';
+
+interface GeneratorPageProps {
+  onOpenBranding: () => void;
+  onExamGenerated: (examId: string) => void;
+  onUpgradeRequest: (reason?: string) => void;
+  showToast: (msg: string, type?: 'success' | 'error') => void;
+}
+
+export function GeneratorPage({
+  onOpenBranding,
+  onExamGenerated,
+  onUpgradeRequest,
+  showToast
+}: GeneratorPageProps) {
+  const { teacher, saveNewExam } = useAuth();
+  const plan = teacher?.plan || 'free';
+  const limits = PLAN_LIMITS[plan] || PLAN_LIMITS.free;
+
+  const maxAllowedExams = teacher?.examsLimit || limits.maxExams;
+  const createdCount = teacher?.examsCreatedCount || 0;
+  const remainingExams = Math.max(0, maxAllowedExams - createdCount);
+  const isQuotaExhausted = createdCount >= maxAllowedExams;
+
+  const [step, setStep] = useState(1);
+  const [examTitle, setExamTitle] = useState('');
+  const [gradeLevel, setGradeLevel] = useState('الصف الأول الثانوي');
+
+  const [sourceMode, setSourceMode] = useState<'doc' | 'paste'>('doc');
+  const [uploadedFileName, setUploadedFileName] = useState('');
+  const [verifiedSummary, setVerifiedSummary] = useState('');
+  const [isReadingFile, setIsReadingFile] = useState(false);
+  const [fileError, setFileError] = useState('');
+  const [sourceText, setSourceText] = useState('');
+
+  const [aiCustomPrompt, setAiCustomPrompt] = useState('');
+  const [preset, setPreset] = useState('monthly_exam');
+  const [questionCount, setQuestionCount] = useState(10);
+  const [customConfig, setCustomConfig] = useState({
+    mcqPct: 60,
+    tfPct: 20,
+    essayPct: 20,
+    difficulty: 'متدرج'
+  });
+
+  const [variantsCount, setVariantsCount] = useState(plan === 'free' ? 1 : 3);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [genErrorDetail, setGenErrorDetail] = useState('');
+
+  useEffect(() => {
+    if (plan === 'free') {
+      if (variantsCount > 1) setVariantsCount(1);
+      if (questionCount > 15) setQuestionCount(15);
+    }
+  }, [plan, variantsCount, questionCount]);
+
+  const handleSelectQuestionCount = (rawVal: string | number) => {
+    const num = Math.max(5, Math.min(60, Number(rawVal) || 5));
+    if (plan === 'free' && num > 15) {
+      setQuestionCount(15);
+      showToast('متاح حتى 15 سؤال في التجربة المجانية. قم بالترقية لفتح حتى 60 سؤالاً.', 'error');
+      return;
+    }
+    setQuestionCount(num);
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setFileError('');
+    setVerifiedSummary('');
+    setUploadedFileName('');
+    setIsReadingFile(true);
+
+    try {
+      const { text, pageCount } = await parseEducationalFile(file, limits.maxPdfPages);
+      setSourceText(text);
+      setUploadedFileName(file.name);
+      const msg =
+        file.name.toLowerCase().endsWith('.pdf')
+          ? `تم قراءة ملف PDF بنجاح (${pageCount} صفحة) واستخراج النص العربي بدقة.`
+          : `تم استخراج النص من ملف (${file.name}) بنجاح.`;
+      setVerifiedSummary(msg);
+      showToast(msg);
+    } catch (err: any) {
+      const msg = err?.message || 'تعذر قراءة الملف المرفوع.';
+      setFileError(msg);
+      showToast(msg, 'error');
+      e.target.value = '';
+    } finally {
+      setIsReadingFile(false);
+    }
+  };
+
+  const handleNextToStep2 = () => {
+    if (isQuotaExhausted) {
+      const msg = 'لقد استهلكت كامل رصيد الامتحانات المتاح لباقتك الحالية.';
+      showToast(msg, 'error');
+      onUpgradeRequest(msg);
+      return;
+    }
+    if (!examTitle.trim()) {
+      showToast('يرجى إدخال اسم الامتحان أولاً قبل المتابعة!', 'error');
+      return;
+    }
+    if (sourceText.trim().length < 30) {
+      showToast('يرجى رفع ملف الدرس أو لصق نص كافٍ أولاً!', 'error');
+      return;
+    }
+    setStep(2);
+  };
+
+  const handleGenerate = async () => {
+    setGenErrorDetail('');
+
+    if (isQuotaExhausted) {
+      onUpgradeRequest('لقد استهلكت كامل رصيد الامتحانات المتاح لباقتك الحالية.');
+      return;
+    }
+
+    const customTotalPct = customConfig.mcqPct + customConfig.tfPct + customConfig.essayPct;
+    if (preset === 'custom' && customTotalPct !== 100) {
+      showToast(`مجموع نسب الأسئلة المخصصة حالياً ${customTotalPct}%، يجب أن يساوي 100%.`, 'error');
+      return;
+    }
+
+    setIsGenerating(true);
+    try {
+      const effectiveCount = plan === 'free' ? Math.min(15, questionCount) : questionCount;
+      const trimmedAiPrompt = plan !== 'free' ? aiCustomPrompt.trim() : '';
+
+      const distributionNote =
+        preset === 'quick_quiz'
+          ? 'جميع الأسئلة اختيار من متعدد (MCQ).'
+          : preset === 'auto_grade'
+          ? '70% اختيار من متعدد و 30% صح وخطأ (بدون أسئلة مقالية).'
+          : preset === 'top_students'
+          ? 'أسئلة مستويات تفكير عليا وتطبيقات للمتفوقين (60% اختيار من متعدد + 40% مقالي).'
+          : preset === 'custom'
+          ? `توزيع مخصص: ${customConfig.mcqPct}% اختيار من متعدد، ${customConfig.tfPct}% صح وخطأ، ${customConfig.essayPct}% مقالي (مستوى الصعوبة: ${customConfig.difficulty}).`
+          : '50% اختيار من متعدد، 20% صح وخطأ، 30% أسئلة مقالية.';
+
+      const structuredPrompt = `
+أنت خبير تربوي متخصص في وضع الامتحانات للمناهج العربية والمصرية بالالتزام التام بالمصدر المرفق فقط.
+يُمنع منعاً باتاً وضع أي سؤال عن هذه التعليمات أو عن صيغة JSON؛ جميع الأسئلة علمية ومن صلب المادة فقط.
+المادة: ${teacher?.subject || 'عام'}
+الصف الدراسي: ${gradeLevel}
+عنوان الامتحان: ${examTitle.trim()}
+عدد الأسئلة المطلوب إجمالاً: ${effectiveCount} سؤال.
+توزيع الأسئلة المطلوب: ${distributionNote}
+${trimmedAiPrompt ? `توجيهات إضافية من المعلم: ${trimmedAiPrompt}` : ''}
+
+المحتوى التعليمي المصدر:
+"""
+${sourceText.trim().slice(0, 22000)}
+"""
+
+أرجع النتيجة بصيغة JSON فقط بدون أي نص خارجي أو علامات markdown، مطابقاً للهيكل التالي بدقة:
+{
+  "objectiveQuestions": [
+    {
+      "text": "نص السؤال الموضوعي",
+      "type": "mcq",
+      "options": ["الاختيار الأول", "الاختيار الثاني", "الاختيار الثالث", "الاختيار الرابع"],
+      "correctIndex": 0,
+      "points": 1,
+      "reference": "رقم الصفحة أو الفقرة من المصدر",
+      "topic": "عنوان الدرس أو الجزئية"
+    }
+  ],
+  "essayQuestions": [
+    {
+      "text": "نص السؤال المقالي",
+      "points": 2,
+      "modelAnswer": "الإجابة النموذجية المختصرة والدقيقة من المصدر"
+    }
+  ]
+}
+ملاحظة: لأسئلة الصح والخطأ اجعل "type": "tf" و "options": ["صواب", "خطأ"]. وتجنب خيارات "جميع ما سبق".
+`.trim();
+
+      const { data, error } = await supabase.functions.invoke('generate-exam', {
+        body: { prompt: structuredPrompt }
+      });
+
+      if (error || data?.error) {
+        throw new Error(data?.error || error?.message || 'فشل الاتصال بخادم توليد الامتحانات.');
+      }
+
+      const rawText =
+        data?.candidates?.[0]?.content?.parts?.[0]?.text ||
+        data?.text ||
+        (typeof data === 'string' ? data : '');
+
+      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) {
+        throw new Error('تعذر قراءة صيغة الأسئلة المولدة. أعد المحاولة مرة أخرى.');
+      }
+
+      const parsedQuestions = JSON.parse(jsonMatch[0]);
+      const effectiveVariantsCount = plan === 'free' ? 1 : variantsCount;
+      const variants = buildVariantsFromBaseQuestions(parsedQuestions, effectiveVariantsCount);
+
+      const savedExam = await saveNewExam({
+        title: examTitle.trim(),
+        gradeLevel: gradeLevel.trim() || 'المرحلة الثانوية',
+        presetUsed: preset,
+        variants
+      });
+
+      if (savedExam) {
+        showToast(`تم توليد وحفظ امتحان "${savedExam.title}" بنجاح!`);
+        onExamGenerated(savedExam.id);
+      }
+    } catch (err: any) {
+      const msg = err?.message || 'حدث خطأ أثناء توليد الأسئلة.';
+      setGenErrorDetail(msg);
+      showToast(msg, 'error');
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  return (
+    <div className="w-full px-4 sm:px-8 lg:px-14 py-8">
+      <div className="max-w-3xl mx-auto space-y-6">
+        <div className="bg-white rounded-2xl p-4 border border-slate-200 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#1E3A8A] flex items-center justify-center font-black">
+              <GraduationCap className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-xs text-slate-500">المعلم والمادة المسجّلة:</div>
+              <div className="font-extrabold text-sm text-slate-900">
+                {teacher?.title || 'أستاذ'} / {teacher?.fullName} —{' '}
+                <span className="text-[#1E3A8A]">{teacher?.subject || 'لم تُحدد المادة'}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span
+              className={`text-xs font-extrabold px-3 py-1.5 rounded-xl border ${
+                isQuotaExhausted
+                  ? 'bg-rose-50 text-rose-800 border-rose-200'
+                  : plan === 'free'
+                  ? 'bg-amber-50 text-amber-900 border-amber-200'
+                  : 'bg-emerald-50 text-emerald-900 border-emerald-200'
+              }`}
+            >
+              المتبقي ({limits.shortBadge}): {remainingExams} من {maxAllowedExams}
+            </span>
+            <button
+              type="button"
+              onClick={onOpenBranding}
+              className="text-xs font-bold text-[#1E3A8A] bg-blue-50 hover:bg-blue-100 px-3.5 py-2 rounded-xl transition-colors cursor-pointer"
+            >
+              تعديل بيانات المدرس
+            </button>
+          </div>
+        </div>
+
+        {isQuotaExhausted && (
+          <div className="bg-rose-50 border-2 border-rose-400 rounded-2xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="font-black text-sm text-rose-900 flex items-center gap-2">
+                <Lock className="w-4 h-4 text-rose-600" />
+                <span>انتهى رصيد الامتحانات في باقتك الحالية ({maxAllowedExams} امتحان)</span>
+              </div>
+              <p className="text-xs text-rose-800">
+                اشترك الآن أو أدخل كود تفعيل جديد لإنشاء امتحانات إضافية.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onUpgradeRequest('انتهى رصيد الامتحانات في باقتك الحالية.')}
+              className="px-5 py-3 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-black text-xs shrink-0 cursor-pointer"
+            >
+              ترقية / تجديد الباقة
+            </button>
+          </div>
+        )}
+
+        <div className="bg-white rounded-3xl border border-slate-200 shadow-md overflow-hidden">
+          <div className="bg-[#1E3A8A] text-white p-6">
+            <h1 className="font-black text-xl sm:text-2xl flex items-center gap-2.5">
+              <Sparkles className="w-6 h-6 text-[#10B981]" />
+              <span>مولّد الامتحانات الذكي</span>
+            </h1>
+            <p className="text-xs sm:text-sm text-blue-200 mt-1">
+              ارفع ملف PDF أو Word وسيتم استخراج الأسئلة بدقة من المحتوى ونقلك لشاشة الطباعة
+            </p>
+
+            <div className="grid grid-cols-3 gap-2.5 mt-5">
+              {[
+                { num: 1, title: '١. بيانات ومصدر الامتحان' },
+                { num: 2, title: '٢. القالب وعدد الأسئلة' },
+                { num: 3, title: '٣. النماذج والتوليد' }
+              ].map((s) => (
+                <button
+                  type="button"
+                  key={s.num}
+                  onClick={() => setStep(s.num)}
+                  className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                    step === s.num
+                      ? 'bg-[#10B981] text-slate-950 shadow-sm'
+                      : 'bg-white/10 text-blue-100 hover:bg-white/20'
+                  }`}
+                >
+                  {s.title}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="p-6 sm:p-8 space-y-5">
+            {step === 1 && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-extrabold text-slate-800 mb-1.5">
+                      اسم الامتحان <span className="text-rose-600">* (إلزامي)</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={examTitle}
+                      onChange={(e) => setExamTitle(e.target.value)}
+                      placeholder="مثال: اختبار الشهر الأول على الفصل الثاني"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold focus:border-[#1E3A8A] focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-extrabold text-slate-800 mb-1.5">
+                      الصف الدراسي
+                    </label>
+                    <input
+                      type="text"
+                      value={gradeLevel}
+                      onChange={(e) => setGradeLevel(e.target.value)}
+                      placeholder="مثال: الصف الأول الثانوي"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:border-[#1E3A8A] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1.5 rounded-xl">
+                  {[
+                    { id: 'doc' as const, label: 'ملف PDF أو Word', icon: FileText },
+                    { id: 'paste' as const, label: 'لصق نص الدرس', icon: BookOpen }
+                  ].map((m) => {
+                    const Icon = m.icon;
+                    return (
+                      <button
+                        type="button"
+                        key={m.id}
+                        onClick={() => {
+                          setSourceMode(m.id);
+                          setFileError('');
+                          setVerifiedSummary('');
+                        }}
+                        className={`flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                          sourceMode === m.id
+                            ? 'bg-white text-[#1E3A8A] shadow-2xs'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4" />
+                        <span>{m.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {sourceMode === 'doc' ? (
+                  <div className="space-y-3">
+                    <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 hover:border-[#1E3A8A] rounded-2xl p-7 bg-slate-50 cursor-pointer text-center space-y-2 transition-colors">
+                      <Upload className="w-9 h-9 text-[#1E3A8A]" />
+                      <div className="text-sm font-extrabold text-slate-800">
+                        {isReadingFile
+                          ? 'جاري قراءة صفحات الملف واستخراج النصوص العربية...'
+                          : uploadedFileName
+                          ? `تم اختيار الملف: ${uploadedFileName}`
+                          : `اضغط لرفع ملف PDF (حتى ${limits.maxPdfPages} صفحة) أو ملف Word (.docx)`}
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        يدعم ملفات PDF النصية (حتى {limits.maxPdfPages} صفحة) وملفات Word (.docx /
+                        .txt)
+                      </p>
+                      <input
+                        type="file"
+                        accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        onChange={handleFileUpload}
+                        className="hidden"
+                      />
+                    </label>
+
+                    {verifiedSummary && !fileError && (
+                      <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-xl px-3.5 py-2.5 text-xs font-extrabold">
+                        <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+                        <span>{verifiedSummary}</span>
+                      </div>
+                    )}
+
+                    {fileError && (
+                      <div className="flex items-start gap-2 bg-rose-50 border-2 border-rose-500 text-rose-900 rounded-xl p-3 text-xs font-extrabold leading-relaxed">
+                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <span>{fileError}</span>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      الصق نص الدرس أو الملخص هنا:
+                    </label>
+                    <textarea
+                      rows={6}
+                      value={sourceText}
+                      onChange={(e) => setSourceText(e.target.value)}
+                      placeholder="انسخ فقرات الدرس أو المذكرة هنا لتوليد أسئلة منها..."
+                      className="w-full p-3.5 rounded-xl border border-slate-300 text-sm leading-relaxed focus:border-[#1E3A8A] focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                <div
+                  className={`rounded-2xl p-4 border-2 space-y-2.5 ${
+                    plan === 'free'
+                      ? 'bg-slate-50 border-slate-200'
+                      : 'bg-blue-50/40 border-[#1E3A8A]/30'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-1.5 text-xs font-black text-[#1E3A8A]">
+                      <MessageSquarePlus className="w-4 h-4 text-[#10B981]" />
+                      <span>توجيهات مخصصة للذكاء الاصطناعي (اختياري)</span>
+                    </label>
+                    {plan === 'free' ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpgradeRequest(
+                            'ميزة توجيه الذكاء الاصطناعي متاحة في الباقة الشهرية وباقة الترم.'
+                          )
+                        }
+                        className="inline-flex items-center gap-1 text-[10px] font-black px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 hover:bg-amber-200 cursor-pointer"
+                      >
+                        <Lock className="w-3 h-3" />
+                        <span>ميزة Pro — اضغط للترقية</span>
+                      </button>
+                    ) : (
+                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
+                        مفعّل لباقتك
+                      </span>
+                    )}
+                  </div>
+
+                  {plan === 'free' ? (
+                    <div
+                      onClick={() =>
+                        onUpgradeRequest(
+                          'ميزة توجيه الذكاء الاصطناعي متاحة في الباقة الشهرية وباقة الترم.'
+                        )
+                      }
+                      className="p-3 rounded-xl bg-white border border-dashed border-slate-300 text-xs text-slate-500 cursor-pointer hover:border-[#1E3A8A] transition-colors"
+                    >
+                      🔒 في الباقة الشهرية وباقة الترم يمكنك مخاطبة الـ AI هنا لطلب التركيز على درس
+                      معين أو تحديد مستوى صعوبة الأسئلة.
+                    </div>
+                  ) : (
+                    <textarea
+                      rows={3}
+                      value={aiCustomPrompt}
+                      onChange={(e) => setAiCustomPrompt(e.target.value)}
+                      placeholder="اكتب توجيهك للـ AI هنا... مثال: ركّز على أسئلة الفهم والتطبيق في الجزء الثاني..."
+                      className="w-full p-3 rounded-xl border border-slate-300 text-xs sm:text-sm leading-relaxed focus:border-[#1E3A8A] focus:outline-none"
+                    />
+                  )}
+                </div>
+
+                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-emerald-900">
+                  <ShieldCheck className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                  <span>
+                    <strong>ضمان الالتزام بالمصدر:</strong> لن يتم توليد أي سؤال من خارج المحتوى
+                    المرفوع، مع إرفاق رقم الصفحة والفقرة بجانب كل سؤال.
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleNextToStep2}
+                  disabled={Boolean(fileError) || isReadingFile || isQuotaExhausted}
+                  className="w-full py-3.5 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <span>التالي: اختيار القالب وعدد الأسئلة</span>
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            {step === 2 && (
+              <div className="space-y-4">
+                <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-extrabold text-[#1E3A8A]">
+                      عدد أسئلة الامتحان (من 5 إلى {limits.maxQuestions}):
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={5}
+                        max={limits.maxQuestions}
+                        value={questionCount}
+                        onChange={(e) => handleSelectQuestionCount(e.target.value)}
+                        className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-300 text-center font-mono font-black text-xs text-[#1E3A8A] focus:border-[#1E3A8A] focus:outline-none"
+                      />
+                      <span className="text-xs font-bold text-slate-600">سؤال</span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-2">
+                    {[10, 20, 30, 50].map((pillCount) => {
+                      const isLocked = plan === 'free' && pillCount > 15;
+                      const isSelected = questionCount === pillCount;
+                      return (
+                        <button
+                          type="button"
+                          key={pillCount}
+                          onClick={() => handleSelectQuestionCount(pillCount)}
+                          className={`py-2.5 px-2 rounded-xl border text-xs font-black flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                            isSelected
+                              ? 'bg-[#1E3A8A] border-[#1E3A8A] text-white shadow-2xs'
+                              : isLocked
+                              ? 'bg-slate-100 border-slate-200 text-slate-400'
+                              : 'bg-white border-slate-300 text-slate-800 hover:border-[#1E3A8A]'
+                          }`}
+                        >
+                          {isLocked && <Lock className="w-3 h-3 text-amber-500 shrink-0" />}
+                          <span>{pillCount} سؤال</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="text-xs font-extrabold text-slate-700">
+                  اختر قالب توزيع الأسئلة:
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {[
+                    {
+                      id: 'quick_quiz',
+                      title: 'تقييم الحصة السريع',
+                      desc: '100% اختيار من متعدد للتصحيح الفوري'
+                    },
+                    {
+                      id: 'monthly_exam',
+                      title: 'امتحان الشهر الشامل',
+                      desc: '50% اختياري + 20% صح وخطأ + 30% أسئلة مقالية'
+                    },
+                    {
+                      id: 'auto_grade',
+                      title: 'التصحيح الآلي الكامل',
+                      desc: '70% اختياري + 30% صح وخطأ (بدون مقالي)'
+                    },
+                    {
+                      id: 'top_students',
+                      title: 'مراجعة المتفوقين',
+                      desc: '60% مستويات عليا + 40% مسائل وتطبيقات'
+                    },
+                    {
+                      id: 'custom',
+                      title: 'تخصيص يدوي (Custom)',
+                      desc: 'تحكم كامل في نسب الأسئلة ومستوى الصعوبة'
+                    }
+                  ].map((p) => (
+                    <button
+                      type="button"
+                      key={p.id}
+                      onClick={() => setPreset(p.id)}
+                      className={`p-3.5 rounded-xl border-2 text-right transition-all cursor-pointer ${
+                        preset === p.id
+                          ? 'border-[#1E3A8A] bg-blue-50/70'
+                          : 'border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-extrabold text-sm text-[#1E3A8A]">{p.title}</span>
+                        {preset === p.id && <CheckCircle2 className="w-4 h-4 text-[#10B981]" />}
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1">{p.desc}</p>
+                    </button>
+                  ))}
+                </div>
+
+                {preset === 'custom' && (
+                  <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3 text-xs">
+                    <div className="flex justify-between font-bold">
+                      <span>نسبة الاختياري (MCQ): {customConfig.mcqPct}%</span>
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="10"
+                        value={customConfig.mcqPct}
+                        onChange={(e) =>
+                          setCustomConfig({ ...customConfig, mcqPct: Number(e.target.value) })
+                        }
+                      />
+                    </div>
+                    <div className="flex justify-between font-bold">
+                      <span>نسبة الصح والخطأ: {customConfig.tfPct}%</span>
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="10"
+                        value={customConfig.tfPct}
+                        onChange={(e) =>
+                          setCustomConfig({ ...customConfig, tfPct: Number(e.target.value) })
+                        }
+                      />
+                    </div>
+                    <div className="flex justify-between font-bold">
+                      <span>نسبة المقالي: {customConfig.essayPct}%</span>
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="10"
+                        value={customConfig.essayPct}
+                        onChange={(e) =>
+                          setCustomConfig({ ...customConfig, essayPct: Number(e.target.value) })
+                        }
+                      />
+                    </div>
+                    <div className="flex items-center justify-between pt-1 border-t border-slate-200">
+                      <span className="font-bold">مستوى الصعوبة:</span>
+                      <select
+                        value={customConfig.difficulty}
+                        onChange={(e) =>
+                          setCustomConfig({ ...customConfig, difficulty: e.target.value })
+                        }
+                        className="px-2.5 py-1 rounded-lg border border-slate-300 font-bold"
+                      >
+                        <option value="متدرج">متدرج (سهل - متوسط - صعب)</option>
+                        <option value="متوسط">متوسط</option>
+                        <option value="متفوقين">متقدم للمتفوقين</option>
+                      </select>
+                    </div>
+                    <div
+                      className={`font-extrabold ${
+                        customConfig.mcqPct + customConfig.tfPct + customConfig.essayPct === 100
+                          ? 'text-emerald-700'
+                          : 'text-rose-600'
+                      }`}
+                    >
+                      المجموع الحالي: {customConfig.mcqPct + customConfig.tfPct + customConfig.essayPct}% (يجب أن يساوي 100%)
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setStep(1)}
+                    className="px-5 py-3 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer"
+                  >
+                    السابق
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStep(3)}
+                    className="flex-1 py-3 rounded-xl bg-[#1E3A8A] text-white font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <span>التالي: نماذج منع الغش</span>
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {step === 3 && (
+              <div className="space-y-4">
+                <div className="text-xs font-extrabold text-slate-700">
+                  عدد نماذج منع الغش المطلوب توليدها:
+                </div>
+
+                <div className="grid grid-cols-3 gap-3">
+                  {[
+                    { count: 1, label: 'نموذج واحد (أ)', freeOk: true },
+                    { count: 2, label: 'نموذجان (أ، ب)', freeOk: false },
+                    { count: 3, label: '٣ نماذج (أ، ب، ج)', freeOk: false }
+                  ].map((opt) => {
+                    const locked = plan === 'free' && !opt.freeOk;
+                    return (
+                      <button
+                        type="button"
+                        key={opt.count}
+                        onClick={() => {
+                          if (locked) {
+                            onUpgradeRequest(
+                              'توليد نماذج متعددة لمنع الغش (ب، ج) متاح في الباقة الشهرية وباقة الترم.'
+                            );
+                            return;
+                          }
+                          setVariantsCount(opt.count);
+                        }}
+                        className={`p-3.5 rounded-xl border-2 text-center transition-all cursor-pointer ${
+                          variantsCount === opt.count
+                            ? 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A]'
+                            : 'border-slate-200 text-slate-700'
+                        }`}
+                      >
+                        <div className="font-black text-xs sm:text-sm">{opt.label}</div>
+                        {locked && (
+                          <span className="inline-block mt-1 text-[10px] font-extrabold px-2 py-0.5 rounded bg-amber-100 text-amber-800">
+                            Pro فقط
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs text-slate-700 space-y-1.5">
+                  <div className="font-extrabold text-[#1E3A8A]">ملخص الامتحان الجاهز للتوليد:</div>
+                  <p>
+                    • <strong>اسم الامتحان:</strong> {examTitle}
+                  </p>
+                  <p>
+                    • <strong>المادة والصف:</strong> {teacher?.subject || 'عام'} — {gradeLevel}
+                  </p>
+                  <p>
+                    • <strong>عدد الأسئلة:</strong> {questionCount} سؤال (
+                    {variantsCount === 1 ? 'نموذج أ فقط' : `${variantsCount} نماذج`})
+                  </p>
+                </div>
+
+                {genErrorDetail && (
+                  <div className="bg-rose-50 border border-rose-300 rounded-xl p-3.5 text-xs text-rose-900 space-y-1">
+                    <div className="font-black flex items-center gap-1.5 text-rose-700">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>تفاصيل خطأ التوليد:</span>
+                    </div>
+                    <p className="font-semibold leading-relaxed" dir="auto">
+                      {genErrorDetail}
+                    </p>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setStep(2)}
+                    className="px-5 py-3.5 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer"
+                  >
+                    السابق
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleGenerate}
+                    disabled={isGenerating || Boolean(fileError) || isQuotaExhausted}
+                    className="flex-1 py-4 px-5 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-sm sm:text-base shadow-md flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {isGenerating ? (
+                      <>
+                        <RefreshCw className="w-5 h-5 animate-spin" />
+                        <span>جاري توليد الأسئلة وتنسيق الورقة...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-5 h-5" />
+                        <span>توليد الامتحان والانتقال للطباعة</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

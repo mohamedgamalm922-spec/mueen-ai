@@ -1,0 +1,325 @@
+import React, { useState } from 'react';
+import { AlertCircle, GraduationCap, LogIn, MailCheck, UserPlus } from 'lucide-react';
+import { supabase } from '../lib/supabase';
+import { useAuth } from '../context/AuthContext';
+
+interface AuthPageProps {
+  onSuccess: () => void;
+  onBack: () => void;
+  showToast: (msg: string, type?: 'success' | 'error') => void;
+}
+
+export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
+  const { refreshCloudData } = useAuth();
+  const [authMode, setAuthMode] = useState<'register' | 'login'>('register');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [name, setName] = useState('');
+  const [subject, setSubject] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [pendingEmail, setPendingEmail] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+
+  const handleResendVerification = async () => {
+    if (!pendingEmail) return;
+    setIsLoading(true);
+    try {
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: pendingEmail,
+        options: { emailRedirectTo: window.location.origin }
+      });
+      if (error) {
+        showToast(error.message, 'error');
+      } else {
+        showToast('تم إعادة إرسال رابط التأكيد إلى بريدك الإلكتروني!');
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const trimmedPassword = password.trim();
+
+    if (!normalizedEmail || !trimmedPassword) {
+      const msg = 'يرجى إدخال البريد الإلكتروني وكلمة المرور.';
+      setAuthError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      if (authMode === 'register') {
+        if (!name.trim() || !subject.trim()) {
+          const msg = 'يرجى إدخال اسم المعلم والمادة الدراسية لإتمام إنشاء الحساب.';
+          setAuthError(msg);
+          showToast(msg, 'error');
+          return;
+        }
+
+        if (trimmedPassword.length < 6) {
+          const msg = 'كلمة المرور يجب أن تتكون من 6 أحرف أو أرقام على الأقل.';
+          setAuthError(msg);
+          showToast(msg, 'error');
+          return;
+        }
+
+        const { data, error } = await supabase.auth.signUp({
+          email: normalizedEmail,
+          password: trimmedPassword,
+          options: {
+            emailRedirectTo: window.location.origin,
+            data: {
+              full_name: name.trim(),
+              subject: subject.trim()
+            }
+          }
+        });
+
+        if (error) {
+          const msg = error.message.includes('already registered')
+            ? 'هذا البريد الإلكتروني مسجّل بالفعل! انتقل إلى تبويب "تسجيل الدخول".'
+            : error.message;
+          setAuthError(msg);
+          showToast(msg, 'error');
+          return;
+        }
+
+        if (data.user && !data.session) {
+          setPendingEmail(normalizedEmail);
+          showToast('تم إرسال رسالة تأكيد إلى بريدك الإلكتروني! يرجى فتح بريدك والضغط على الرابط.');
+          return;
+        }
+
+        if (data.user && data.session) {
+          await refreshCloudData();
+          showToast(`أهلاً بك يا ${name.trim()}! تم إنشاء حسابك بنجاح.`);
+          onSuccess();
+        }
+        return;
+      }
+
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: normalizedEmail,
+        password: trimmedPassword
+      });
+
+      if (error) {
+        if (error.message.toLowerCase().includes('email not confirmed')) {
+          setPendingEmail(normalizedEmail);
+          const msg =
+            'لم يتم تأكيد بريدك الإلكتروني بعد! افتح رسالة التأكيد في بريدك أو اضغط إعادة إرسال الرابط.';
+          setAuthError(msg);
+          showToast(msg, 'error');
+          return;
+        }
+        const msg = 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
+        setAuthError(msg);
+        showToast(msg, 'error');
+        return;
+      }
+
+      if (data.user) {
+        await refreshCloudData();
+        showToast('تم تسجيل دخولك بنجاح!');
+        onSuccess();
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  if (pendingEmail) {
+    return (
+      <div className="w-full px-4 py-12 flex items-center justify-center">
+        <div className="bg-white rounded-3xl max-w-md w-full p-7 border border-slate-200 shadow-xl text-center space-y-5">
+          <div className="w-16 h-16 rounded-2xl bg-emerald-50 text-[#10B981] flex items-center justify-center mx-auto border border-emerald-200">
+            <MailCheck className="w-8 h-8" />
+          </div>
+          <h2 className="text-xl font-black text-[#1E3A8A]">تحقق من بريدك الإلكتروني لتفعيل الحساب</h2>
+          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+            أرسلنا رابط تأكيد الحساب إلى البريد التالي:
+            <br />
+            <strong dir="ltr" className="font-mono text-slate-900">
+              {pendingEmail}
+            </strong>
+            <br />
+            افتح بريدك (وتفقد مجلد الرسائل غير المرغوب فيها Spam إن لم تجدها في الوارد) واضغط على
+            رابط التفعيل، ثم سجل دخولك.
+          </p>
+          <div className="space-y-2.5 pt-2">
+            <button
+              type="button"
+              onClick={handleResendVerification}
+              disabled={isLoading}
+              className="w-full py-3 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#1E3A8A] font-black text-xs cursor-pointer"
+            >
+              {isLoading ? 'جاري الإرسال...' : 'إعادة إرسال رابط التأكيد'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPendingEmail('');
+                setAuthMode('login');
+                setAuthError('');
+              }}
+              className="w-full py-3.5 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-xs sm:text-sm cursor-pointer"
+            >
+              تم التأكيد — الانتقال لتسجيل الدخول
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-full px-4 py-12 flex items-center justify-center">
+      <div className="bg-white rounded-3xl max-w-md w-full p-7 border border-slate-200 shadow-xl space-y-6">
+        <div className="text-center space-y-2">
+          <div className="w-12 h-12 rounded-2xl bg-[#1E3A8A] text-white flex items-center justify-center mx-auto shadow-md">
+            <GraduationCap className="w-6 h-6 text-[#10B981]" />
+          </div>
+          <h1 className="text-2xl font-black text-[#1E3A8A]">
+            {authMode === 'register' ? 'إنشاء حساب معلم مجاني' : 'تسجيل الدخول إلى مُعِين'}
+          </h1>
+          <p className="text-xs text-slate-500">
+            {authMode === 'register'
+              ? 'أنشئ حسابك السحابي لحفظ امتحاناتك وباقتك والوصول إليها من الموبايل واللابتوب'
+              : 'أدخل البريد الإلكتروني وكلمة المرور الخاصة بحسابك المسجّل'}
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
+          <button
+            type="button"
+            onClick={() => {
+              setAuthMode('register');
+              setAuthError('');
+            }}
+            className={`py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+              authMode === 'register' ? 'bg-white text-[#1E3A8A] shadow-2xs' : 'text-slate-600'
+            }`}
+          >
+            إنشاء حساب جديد
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAuthMode('login');
+              setAuthError('');
+            }}
+            className={`py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+              authMode === 'login' ? 'bg-white text-[#1E3A8A] shadow-2xs' : 'text-slate-600'
+            }`}
+          >
+            تسجيل الدخول
+          </button>
+        </div>
+
+        {authError && (
+          <div className="bg-rose-50 border border-rose-300 text-rose-900 rounded-xl p-3 text-xs font-extrabold flex items-start gap-2 leading-relaxed">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <span>{authError}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {authMode === 'register' && (
+            <>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  اسم المعلم بالكامل *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="مثال: محمد جمال"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:border-[#1E3A8A] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  المادة الدراسية *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  placeholder="مثال: الأحياء / الفيزياء / اللغة العربية"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:border-[#1E3A8A] focus:outline-none"
+                />
+              </div>
+            </>
+          )}
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              البريد الإلكتروني الحقيقي *
+            </label>
+            <input
+              type="email"
+              required
+              dir="ltr"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="teacher@example.com"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-left focus:border-[#1E3A8A] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">كلمة المرور *</label>
+            <input
+              type="password"
+              required
+              dir="ltr"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-left focus:border-[#1E3A8A] focus:outline-none"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={isLoading}
+            className="w-full py-3.5 px-4 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-sm shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+          >
+            {authMode === 'register' ? (
+              <UserPlus className="w-4 h-4" />
+            ) : (
+              <LogIn className="w-4 h-4" />
+            )}
+            <span>
+              {isLoading
+                ? 'جاري المعالجة...'
+                : authMode === 'register'
+                ? 'إنشاء الحساب وإرسال رابط التأكيد'
+                : 'تسجيل الدخول'}
+            </span>
+          </button>
+        </form>
+
+        <div className="text-center pt-1">
+          <button
+            type="button"
+            onClick={onBack}
+            className="text-xs font-bold text-slate-500 hover:text-[#1E3A8A] cursor-pointer"
+          >
+            رجوع
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
