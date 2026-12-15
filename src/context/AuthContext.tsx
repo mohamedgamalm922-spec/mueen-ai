@@ -6,6 +6,8 @@ import { PLAN_LIMITS } from '../lib/variantBuilder';
 interface AuthContextValue {
   teacher: TeacherProfile | null;
   isLoading: boolean;
+  isPasswordRecovery: boolean;
+  clearPasswordRecovery: () => void;
   exams: Exam[];
   submissions: Submission[];
   refreshCloudData: () => Promise<void>;
@@ -20,11 +22,28 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function detectRecoveryFromUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const hash = window.location.hash || '';
+  const search = window.location.search || '';
+  return hash.includes('type=recovery') || search.includes('type=recovery');
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [teacher, setTeacher] = useState<TeacherProfile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(() =>
+    detectRecoveryFromUrl()
+  );
   const [exams, setExams] = useState<Exam[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
+
+  const clearPasswordRecovery = useCallback(() => {
+    setIsPasswordRecovery(false);
+    if (typeof window !== 'undefined' && window.location.hash.includes('type=recovery')) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  }, []);
 
   const loadTeacherData = useCallback(async (userId: string, email: string, meta?: any) => {
     const cleanEmail = email.trim().toLowerCase();
@@ -81,7 +100,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isAdmin: Boolean(row.is_admin)
       });
 
-      // جلب الامتحانات
       const { data: cloudExams } = await supabase
         .from('exams')
         .select('*')
@@ -149,7 +167,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [loadTeacherData]);
 
   useEffect(() => {
+    const recoveryInUrl = detectRecoveryFromUrl();
+
     supabase.auth.getSession().then(({ data: { session } }) => {
+      if (recoveryInUrl) {
+        // إبقاء المستخدم في وضع تعيين كلمة المرور دون فتح الحساب كمسجّل دخول
+        setIsPasswordRecovery(true);
+        setTeacher(null);
+        setIsLoading(false);
+        return;
+      }
+
       if (session?.user) {
         loadTeacherData(session.user.id, session.user.email || '', session.user.user_metadata);
       } else {
@@ -157,7 +185,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     });
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY' || detectRecoveryFromUrl()) {
+        setIsPasswordRecovery(true);
+        setTeacher(null);
+        setIsLoading(false);
+        return;
+      }
+
       if (session?.user) {
         loadTeacherData(session.user.id, session.user.email || '', session.user.user_metadata);
       } else {
@@ -197,7 +232,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   ): Promise<Exam | null> => {
     if (!teacher) return null;
 
-    // قاعدة البيانات ستفحص الحصة وتزيد العداد تلقائياً عبر الـ Trigger
     const { data, error } = await supabase
       .from('exams')
       .insert({
@@ -225,18 +259,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
 
     setExams((prev) => [created, ...prev]);
-    await refreshCloudData(); // تحديث العداد الحقيقي من السيرفر
+    await refreshCloudData();
     return created;
   };
 
-  // حذف امتحان سابق دون التأثير على رصيد الامتحانات المستهلك (examsCreatedCount يظل ثابتاً)
   const deleteExam = async (examId: string): Promise<boolean> => {
     if (!teacher || !examId) return false;
 
-    // 1. حذف أي درجات/تصحيحات مرتبطة بهذا الامتحان أولاً
     await supabase.from('submissions').delete().eq('exam_id', examId);
 
-    // 2. حذف الامتحان نفسه من جدول exams فقط (بدون تعديل exams_created_count في teachers)
     const { error } = await supabase
       .from('exams')
       .delete()
@@ -317,6 +348,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signOut = async () => {
+    clearPasswordRecovery();
     await supabase.auth.signOut();
     setTeacher(null);
     setExams([]);
@@ -328,6 +360,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         teacher,
         isLoading,
+        isPasswordRecovery,
+        clearPasswordRecovery,
         exams,
         submissions,
         refreshCloudData,

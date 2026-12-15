@@ -47,7 +47,7 @@ const VALID_VIEWS: ViewName[] = [
 ];
 
 function MueenShell() {
-  const { teacher, isLoading, signOut } = useAuth();
+  const { teacher, isLoading, isPasswordRecovery, signOut } = useAuth();
   const [view, setView] = useState<ViewName>('landing');
   const [viewHistory, setViewHistory] = useState<ViewName[]>([]);
   const [postAuthTarget, setPostAuthTarget] = useState<ViewName>('generator');
@@ -61,8 +61,6 @@ function MueenShell() {
   } | null>(null);
   const [showAdminModal, setShowAdminModal] = useState(false);
 
-  // نافذة تعيين كلمة مرور جديدة عند الضغط على رابط الاستعادة في البريد الإلكتروني
-  const [showPasswordResetModal, setShowPasswordResetModal] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
@@ -73,48 +71,6 @@ function MueenShell() {
     setTimeout(() => setToast(null), 4000);
   }, []);
 
-  // الاستماع لحدث استعادة كلمة المرور من Supabase Auth
-  useEffect(() => {
-    const { data: authListener } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'PASSWORD_RECOVERY') {
-        setShowPasswordResetModal(true);
-      }
-    });
-
-    return () => {
-      authListener.subscription.unsubscribe();
-    };
-  }, []);
-
-  const handleSaveNewPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = newPassword.trim();
-    if (trimmed.length < 6) {
-      showToast('كلمة المرور الجديدة يجب أن تكون 6 أحرف أو أرقام على الأقل.', 'error');
-      return;
-    }
-    if (trimmed !== confirmNewPassword.trim()) {
-      showToast('كلمتا المرور غير متطابقتين.', 'error');
-      return;
-    }
-
-    setIsUpdatingPassword(true);
-    try {
-      const { error } = await supabase.auth.updateUser({ password: trimmed });
-      if (error) {
-        showToast(error.message, 'error');
-        return;
-      }
-      setShowPasswordResetModal(false);
-      setNewPassword('');
-      setConfirmNewPassword('');
-      showToast('تم تحديث كلمة المرور بنجاح! يمكنك متابعة استخدام المنصة الآن.');
-    } finally {
-      setIsUpdatingPassword(false);
-    }
-  };
-
-  // تسجيل كل شاشة في سجل المتصفح لدعم زر الرجوع على الموبايل دون الخروج من الموقع
   const goToView = useCallback(
     (nextView: ViewName, options?: { replace?: boolean }) => {
       setMobileMenuOpen(false);
@@ -135,8 +91,41 @@ function MueenShell() {
     []
   );
 
-  // الاستماع لزر الرجوع في الهاتف أو المتصفح
+  const handleSaveNewPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newPassword.trim();
+    if (trimmed.length < 6) {
+      showToast('كلمة المرور الجديدة يجب أن تكون 6 أحرف أو أرقام على الأقل.', 'error');
+      return;
+    }
+    if (trimmed !== confirmNewPassword.trim()) {
+      showToast('كلمتا المرور غير متطابقتين.', 'error');
+      return;
+    }
+
+    setIsUpdatingPassword(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: trimmed });
+      if (error) {
+        showToast(error.message, 'error');
+        return;
+      }
+
+      // إنهاء الجلسة المؤقتة فوراً وتوجيه المعلم لتسجيل الدخول بكلمة المرور الجديدة بنفسه
+      await signOut();
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setPostAuthTarget('generator');
+      goToView('auth', { replace: true });
+      showToast('تم تغيير كلمة المرور بنجاح! سجّل الدخول الآن بكلمة المرور الجديدة.');
+    } finally {
+      setIsUpdatingPassword(false);
+    }
+  };
+
   useEffect(() => {
+    if (isPasswordRecovery) return;
+
     const initialHash = window.location.hash.replace('#', '') as ViewName;
     const initialView: ViewName = VALID_VIEWS.includes(initialHash) ? initialHash : 'landing';
 
@@ -169,7 +158,7 @@ function MueenShell() {
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
+  }, [isPasswordRecovery]);
 
   const handleGoBack = () => {
     if (viewHistory.length > 0) {
@@ -210,6 +199,107 @@ function MueenShell() {
         className="min-h-screen bg-[#F8FAFC] flex items-center justify-center text-[#1E3A8A] font-black text-base"
       >
         جاري تحميل منصة مُعِين...
+      </div>
+    );
+  }
+
+  // شاشة مخصصة لتعيين كلمة المرور الجديدة قبل السماح بدخول المنصة
+  if (isPasswordRecovery) {
+    return (
+      <div dir="rtl" className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col">
+        {toast && (
+          <div
+            className={`fixed top-5 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-2xl shadow-xl font-extrabold text-xs sm:text-sm flex items-center gap-2 border ${
+              toast.type === 'error'
+                ? 'bg-rose-600 text-white border-rose-700'
+                : 'bg-slate-900 text-white border-slate-700'
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+            <span>{toast.msg}</span>
+          </div>
+        )}
+
+        <header className="bg-white border-b border-slate-200">
+          <div className="w-full px-4 sm:px-8 h-16 flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-xl bg-[#1E3A8A] text-white flex items-center justify-center shadow-xs">
+                <GraduationCap className="w-6 h-6 text-[#10B981]" />
+              </div>
+              <div className="text-right">
+                <div className="font-black text-lg text-[#1E3A8A] leading-none">مُعِين</div>
+                <div className="text-[10px] font-bold text-slate-500">Mu&apos;een AI</div>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 flex items-center justify-center px-4 py-12">
+          <div className="bg-white rounded-3xl max-w-md w-full p-7 border border-slate-200 shadow-xl space-y-5">
+            <div className="text-center space-y-2">
+              <div className="w-14 h-14 rounded-2xl bg-blue-50 text-[#1E3A8A] flex items-center justify-center mx-auto border border-blue-200">
+                <KeyRound className="w-7 h-7 text-[#10B981]" />
+              </div>
+              <h1 className="text-xl font-black text-[#1E3A8A]">تعيين كلمة مرور جديدة</h1>
+              <p className="text-xs text-slate-500 leading-relaxed">
+                أدخل كلمة المرور الجديدة لحسابك، وبعد حفظها سيتم توجيهك لتسجيل الدخول بها
+              </p>
+            </div>
+
+            <form onSubmit={handleSaveNewPassword} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  كلمة المرور الجديدة (6 أحرف أو أرقام على الأقل) *
+                </label>
+                <input
+                  type="password"
+                  required
+                  dir="ltr"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-left focus:border-[#1E3A8A] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  تأكيد كلمة المرور الجديدة *
+                </label>
+                <input
+                  type="password"
+                  required
+                  dir="ltr"
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-left focus:border-[#1E3A8A] focus:outline-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isUpdatingPassword}
+                className="w-full py-3.5 px-4 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-sm shadow-md transition-all cursor-pointer disabled:opacity-50"
+              >
+                {isUpdatingPassword ? 'جاري حفظ كلمة المرور...' : 'حفظ والانتقال لتسجيل الدخول'}
+              </button>
+
+              <div className="text-center pt-1">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await signOut();
+                    goToView('auth', { replace: true });
+                  }}
+                  className="text-xs font-bold text-slate-500 hover:text-[#1E3A8A] cursor-pointer"
+                >
+                  إلغاء والعودة لتسجيل الدخول
+                </button>
+              </div>
+            </form>
+          </div>
+        </main>
       </div>
     );
   }
@@ -512,76 +602,6 @@ function MueenShell() {
           onClose={() => setShowAdminModal(false)}
           showToast={showToast}
         />
-      )}
-
-      {/* نافذة تعيين كلمة المرور الجديدة بعد الضغط على رابط الاستعادة من البريد */}
-      {showPasswordResetModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 border border-slate-200 shadow-2xl space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-2xl bg-blue-50 text-[#1E3A8A] flex items-center justify-center shrink-0">
-                <KeyRound className="w-6 h-6 text-[#10B981]" />
-              </div>
-              <div>
-                <h3 className="font-black text-base text-[#1E3A8A]">
-                  تعيين كلمة مرور جديدة
-                </h3>
-                <p className="text-xs text-slate-500">
-                  أدخل كلمة المرور الجديدة لحسابك في منصة مُعِين
-                </p>
-              </div>
-            </div>
-
-            <form onSubmit={handleSaveNewPassword} className="space-y-3">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  كلمة المرور الجديدة (6 أحرف على الأقل) *
-                </label>
-                <input
-                  type="password"
-                  required
-                  dir="ltr"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-left focus:border-[#1E3A8A] focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  تأكيد كلمة المرور الجديدة *
-                </label>
-                <input
-                  type="password"
-                  required
-                  dir="ltr"
-                  value={confirmNewPassword}
-                  onChange={(e) => setConfirmNewPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-left focus:border-[#1E3A8A] focus:outline-none"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowPasswordResetModal(false)}
-                  className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer"
-                >
-                  إغلاق
-                </button>
-                <button
-                  type="submit"
-                  disabled={isUpdatingPassword}
-                  className="px-5 py-2.5 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-xs cursor-pointer disabled:opacity-50"
-                >
-                  {isUpdatingPassword ? 'جاري الحفظ...' : 'حفظ كلمة المرور الجديدة'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
       )}
     </div>
   );
