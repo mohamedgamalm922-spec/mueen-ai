@@ -1,8 +1,18 @@
-import React from 'react';
-import { Award, GraduationCap, Printer, Sparkles, X } from 'lucide-react';
+import React, { useState } from 'react';
+import html2canvas from 'html2canvas';
+import {
+  Award,
+  Download,
+  GraduationCap,
+  Printer,
+  Send,
+  Sparkles,
+  X
+} from 'lucide-react';
 
 interface CertificateModalProps {
   studentName: string;
+  parentPhone?: string;
   score: number;
   maxScore: number;
   examTitle: string;
@@ -15,8 +25,18 @@ interface CertificateModalProps {
   onClose: () => void;
 }
 
+function formatEgyptWhatsApp(phone?: string): string {
+  if (!phone) return '';
+  const digits = phone.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('01') && digits.length === 11) return `2${digits}`;
+  if (digits.startsWith('1') && digits.length === 10) return `20${digits}`;
+  return digits;
+}
+
 export function CertificateModal({
   studentName,
+  parentPhone,
   score,
   maxScore,
   examTitle,
@@ -28,6 +48,8 @@ export function CertificateModal({
   dateStr,
   onClose
 }: CertificateModalProps) {
+  const [isExporting, setIsExporting] = useState(false);
+
   const formattedDate =
     dateStr ||
     new Date().toLocaleDateString('ar-EG', {
@@ -37,6 +59,82 @@ export function CertificateModal({
     });
 
   const displayCenter = centerName || 'منصة مُعِين التعليمية';
+
+  // تحويل الشهادة إلى ملف صورة PNG عالية الدقة
+  const generateCertificateBlob = async (): Promise<{ blob: Blob; fileName: string }> => {
+    const element = document.getElementById('mueen-certificate-sheet');
+    if (!element) throw new Error('تعذر العثور على قالب الشهادة.');
+
+    const canvas = await html2canvas(element, {
+      scale: 2.5,
+      useCORS: true,
+      backgroundColor: '#FCF9F0'
+    });
+
+    const blob: Blob = await new Promise((resolve, reject) => {
+      canvas.toBlob((b) => {
+        if (b) resolve(b);
+        else reject(new Error('فشل إنشاء صورة الشهادة.'));
+      }, 'image/png');
+    });
+
+    const safeName = studentName.trim().replace(/\s+/g, '_');
+    return { blob, fileName: `شهادة_تقدير_${safeName}.png` };
+  };
+
+  // زر تحميل الشهادة كصورة
+  const handleDownloadImage = async () => {
+    setIsExporting(true);
+    try {
+      const { blob, fileName } = await generateCertificateBlob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  // زر إرسال الشهادة لولي الأمر عبر واتساب
+  const handleShareWhatsApp = async () => {
+    setIsExporting(true);
+    try {
+      const { blob, fileName } = await generateCertificateBlob();
+      const file = new File([blob], fileName, { type: 'image/png' });
+      const messageText = `تهنئة من ${displayCenter} (${teacherTitle} / ${teacherName}) 🎉\nنبارك للطالب/ة المتفوق/ة: *${studentName}*\nلحصوله/ها على الدرجة النهائية (${score}/${maxScore}) في ${examTitle}.`;
+
+      // 1. إذا كان المتصفح يدعم مشاركة الملفات مباشرة (الهواتف الذكية)
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: `شهادة تقدير - ${studentName}`,
+          text: messageText
+        });
+        return;
+      }
+
+      // 2. على الكمبيوتر: تحميل الصورة تلقائياً + فتح واتساب ولي الأمر
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.click();
+      URL.revokeObjectURL(url);
+
+      const waPhone = formatEgyptWhatsApp(parentPhone);
+      const waUrl = waPhone
+        ? `https://wa.me/${waPhone}?text=${encodeURIComponent(messageText)}`
+        : `https://wa.me/?text=${encodeURIComponent(messageText)}`;
+      window.open(waUrl, '_blank', 'noopener,noreferrer');
+    } catch {
+      // تجاهل إلغاء المستخدم لنافذة المشاركة
+    } finally {
+      setIsExporting(false);
+    }
+  };
 
   return (
     <div
@@ -77,22 +175,43 @@ export function CertificateModal({
         onClick={(e) => e.stopPropagation()}
         className="bg-white rounded-3xl shadow-2xl max-w-5xl w-full mx-auto overflow-hidden border border-slate-200 my-2"
       >
-        {/* شريط التحكم العلوي (يختفي عند الطباعة) */}
-        <div className="flex items-center justify-between px-5 py-3 bg-slate-50 border-b border-slate-200 print:hidden">
+        {/* شريط التحكم العلوي */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 bg-slate-50 border-b border-slate-200 print:hidden">
           <div className="flex items-center gap-2 text-[#1E3A8A] font-black text-sm sm:text-base">
             <Sparkles className="w-5 h-5 text-amber-500" />
             <span>معاينة شهادة التقدير والتفوق</span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleShareWhatsApp}
+              disabled={isExporting}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-xs sm:text-sm shadow-sm transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Send className="w-4 h-4" />
+              <span>{isExporting ? 'جاري التجهيز...' : 'إرسال الشهادة واتساب'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadImage}
+              disabled={isExporting}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 font-extrabold text-xs sm:text-sm transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Download className="w-4 h-4" />
+              <span>حفظ صورة</span>
+            </button>
+
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-extrabold text-xs sm:text-sm shadow-sm transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-extrabold text-xs sm:text-sm shadow-sm transition-colors cursor-pointer"
             >
               <Printer className="w-4 h-4" />
-              <span>طباعة / حفظ PDF</span>
+              <span>طباعة / PDF</span>
             </button>
+
             <button
               type="button"
               onClick={onClose}
@@ -110,21 +229,17 @@ export function CertificateModal({
             id="mueen-certificate-sheet"
             className="relative bg-gradient-to-br from-[#FCF9F0] via-[#FFFDF7] to-[#F7F0DC] p-3 sm:p-5 rounded-xl shadow-xl overflow-hidden text-slate-900 select-none"
           >
-            {/* الإطار الخارجي المزدوج */}
             <div className="relative border-[3px] border-[#B88924] p-1 rounded-lg">
               <div className="relative border-[2px] border-[#1E3A8A] px-6 py-6 sm:px-12 sm:py-7 rounded-md overflow-hidden">
-                {/* زخارف الزوايا الأربع */}
                 <IslamicCorner className="top-0 right-0" />
                 <IslamicCorner className="top-0 left-0 -scale-x-100" />
                 <IslamicCorner className="bottom-0 right-0 -scale-y-100" />
                 <IslamicCorner className="bottom-0 left-0 -scale-x-100 -scale-y-100" />
 
-                {/* علامة مائية خفيفة */}
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.04]">
                   <Award className="w-80 h-80 text-[#B88924]" />
                 </div>
 
-                {/* شريط التميز الأخضر المعلّق أعلى اليسار (بمسافة آمنة عن الزاوية) */}
                 <div className="hidden md:flex flex-col items-center absolute top-0 left-24 z-10">
                   <div className="w-24 bg-gradient-to-b from-[#134E3A] via-[#1B664C] to-[#0F3D2E] text-amber-200 pt-3 pb-5 px-2 text-center border-x-2 border-[#D4AF37] shadow-md [clip-path:polygon(0_0,100%_0,100%_84%,50%_100%,0_84%)]">
                     <div className="w-16 h-16 mx-auto rounded-full border border-[#D4AF37]/80 bg-[#0D3528]/70 flex flex-col items-center justify-center p-1">
@@ -143,9 +258,7 @@ export function CertificateModal({
                   </div>
                 </div>
 
-                {/* المحتوى الرئيسي */}
                 <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
-                  {/* العمود الأيمن: الآيات القرآنية */}
                   <div className="hidden lg:flex lg:col-span-3 flex-col gap-3.5 justify-center pr-4">
                     <VerseCartouche
                       verse="﴿ وَقُلِ اعْمَلُوا فَسَيَرَى اللَّهُ عَمَلَكُمْ وَرَسُولُهُ وَالْمُؤْمِنُونَ ﴾"
@@ -157,14 +270,13 @@ export function CertificateModal({
                     />
                   </div>
 
-                  {/* العمود الأوسط: الترويسة، العنوان، اسم الطالب، والدرجة */}
                   <div className="lg:col-span-9 flex flex-col items-center text-center space-y-3 sm:space-y-3.5 lg:pl-8">
-                    {/* شعار السنتر / المنصة */}
                     <div className="flex flex-col items-center gap-1">
                       {logoUrl ? (
                         <img
                           src={logoUrl}
                           alt="شعار"
+                          crossOrigin="anonymous"
                           className="w-14 h-14 object-contain rounded-xl border border-amber-400/70 bg-white p-1 shadow-2xs"
                         />
                       ) : (
@@ -177,7 +289,6 @@ export function CertificateModal({
                       </span>
                     </div>
 
-                    {/* عنوان الشهادة الصافي */}
                     <div className="space-y-1">
                       <div
                         className="text-2xl sm:text-3xl font-bold text-[#B88924] leading-none"
@@ -198,7 +309,6 @@ export function CertificateModal({
                       </div>
                     </div>
 
-                    {/* نص التقديم */}
                     <p className="text-xs sm:text-base text-slate-800 font-bold leading-relaxed max-w-xl">
                       تتقدم{' '}
                       <span className="text-[#1E3A8A] font-black">{displayCenter}</span>{' '}
@@ -210,7 +320,6 @@ export function CertificateModal({
                       بأسمى آيات التهنئة وخالص التقدير إلى الطالب/ة المتفوق/ة:
                     </p>
 
-                    {/* إطار اسم الطالب المتكامل */}
                     <div className="w-full max-w-lg my-1">
                       <div className="border-2 border-[#B88924] bg-gradient-to-r from-[#134E3A]/10 via-[#FFFDF7] to-[#134E3A]/10 py-2.5 px-6 rounded-2xl shadow-2xs flex items-center justify-between gap-3">
                         <span className="w-2.5 h-2.5 rotate-45 bg-[#134E3A] shrink-0" />
@@ -224,7 +333,6 @@ export function CertificateModal({
                       </div>
                     </div>
 
-                    {/* تفاصيل الدرجة والامتحان */}
                     <div className="space-y-1 text-xs sm:text-sm text-slate-800 font-bold max-w-xl">
                       <p>
                         لحصوله/ها على الدرجة النهائية{' '}
@@ -244,9 +352,7 @@ export function CertificateModal({
                       </p>
                     </div>
 
-                    {/* التذييل بهوامش آمنة بعيداً عن الزوايا */}
                     <div className="w-full pt-4 px-4 sm:px-8 grid grid-cols-3 items-end gap-3 text-xs">
-                      {/* يمين: التاريخ */}
                       <div className="text-right space-y-1 min-w-0">
                         <div className="text-slate-600 font-bold">التاريخ:</div>
                         <div
@@ -260,7 +366,6 @@ export function CertificateModal({
                         </div>
                       </div>
 
-                      {/* وسط: وسام التفوق الذهبي */}
                       <div className="flex flex-col items-center justify-center relative">
                         <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-gradient-to-br from-[#F3D98B] via-[#D4AF37] to-[#9E7818] p-1 shadow-md flex items-center justify-center relative z-10">
                           <div className="w-full h-full rounded-full border border-dashed border-[#5C4308] bg-gradient-to-b from-[#FFF2C2] to-[#E2BE5B] flex flex-col items-center justify-center text-center p-1">
@@ -280,7 +385,6 @@ export function CertificateModal({
                         </div>
                       </div>
 
-                      {/* يسار: توقيع المعلم */}
                       <div className="text-left space-y-1 min-w-0">
                         <div className="text-slate-600 font-bold">توقيع المعلم:</div>
                         <div className="font-black text-[#1E3A8A] text-[11px] sm:text-xs border-b border-dotted border-slate-400 pb-0.5 break-words">
@@ -302,7 +406,6 @@ export function CertificateModal({
   );
 }
 
-/* إطار الآية القرآنية المزخرف */
 function VerseCartouche({ verse, surah }: { verse: string; surah: string }) {
   return (
     <div className="relative bg-white/85 border-2 border-[#C89D3C] rounded-2xl px-3 py-3 text-center shadow-2xs">
@@ -318,7 +421,6 @@ function VerseCartouche({ verse, surah }: { verse: string; surah: string }) {
   );
 }
 
-/* زخرفة الزاوية الهندسية الكحلية والذهبية */
 function IslamicCorner({ className = '' }: { className?: string }) {
   return (
     <svg

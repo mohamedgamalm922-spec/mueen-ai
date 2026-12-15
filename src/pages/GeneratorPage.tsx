@@ -25,6 +25,21 @@ interface GeneratorPageProps {
   showToast: (msg: string, type?: 'success' | 'error') => void;
 }
 
+const MAX_INLINE_FILE_BYTES = 12 * 1024 * 1024; // 12 ميجابايت حد أقصى للملفات المصورة
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      const base64 = result.includes(',') ? result.split(',')[1] : result;
+      resolve(base64);
+    };
+    reader.onerror = () => reject(new Error('تعذر قراءة بيانات الملف من الجهاز.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 export function GeneratorPage({
   onOpenBranding,
   onExamGenerated,
@@ -50,6 +65,7 @@ export function GeneratorPage({
   const [isReadingFile, setIsReadingFile] = useState(false);
   const [fileError, setFileError] = useState('');
   const [sourceText, setSourceText] = useState('');
+  const [inlineFile, setInlineFile] = useState<{ base64: string; mimeType: string } | null>(null);
 
   const [aiCustomPrompt, setAiCustomPrompt] = useState('');
   const [preset, setPreset] = useState('monthly_exam');
@@ -90,27 +106,99 @@ export function GeneratorPage({
     setVerifiedSummary('');
     setUploadedFileName('');
     setSourceText('');
+    setInlineFile(null);
     setIsReadingFile(true);
 
+    const lowerName = file.name.toLowerCase();
+    const isImage =
+      file.type.startsWith('image/') ||
+      /\.(png|jpe?g|webp)$/i.test(lowerName);
+    const isPdf = file.type === 'application/pdf' || lowerName.endsWith('.pdf');
+
     try {
-      const { text, pageCount } = await parseEducationalFile(file, limits.maxPdfPages);
+      // 1. إذا كان الملف صورة مباشرة (صفحة كتاب مصورة أو سكرين شوت)
+      if (isImage) {
+        if (file.size > MAX_INLINE_FILE_BYTES) {
+          throw new Error('حجم الصورة كبير جداً. يرجى اختيار صورة أقل من 12 ميجابايت.');
+        }
+        const base64 = await fileToBase64(file);
+        const mimeType = file.type || (lowerName.endsWith('.png') ? 'image/png' : 'image/jpeg');
+        setInlineFile({ base64, mimeType });
+        setUploadedFileName(file.name);
+        const msg = `تم تجهيز الصورة (${file.name}) لقراءة النصوص والرسومات بالذكاء الاصطناعي.`;
+        setVerifiedSummary(msg);
+        showToast(msg);
+        return;
+      }
+
+      // 2. إذا كان PDF (نستخرج النص + نرفق الملف بصرياً لقراءة الصور ولقطات الشاشة بداخله)
+      if (isPdf) {
+        let extractedText = '';
+        let pageCount = 0;
+
+        try {
+          const parsed = await parseEducationalFile(file, limits.maxPdfPages);
+          extractedText = parsed.text || '';
+          pageCount = parsed.pageCount || 0;
+        } catch (pdfParseErr: any) {
+          // إذا فشل استخراج النص لأن الـ PDF مصوّر (Scan)، نتحقق فقط أنه لم يتجاوز حد الصفحات
+          if (pdfParseErr?.message?.includes('صفحة')) {
+            throw pdfParseErr;
+          }
+        }
+
+        // نرفق الـ PDF كبيانات مرئية إذا كان حجمه مناسباً ليقرأ الصور والجداول بداخله
+        if (file.size <= MAX_INLINE_FILE_BYTES) {
+          const base64 = await fileToBase64(file);
+          setInlineFile({ base64, mimeType: 'application/pdf' });
+          setSourceText(extractedText);
+          setUploadedFileName(file.name);
+          const msg = pageCount
+            ? `تم تجهيز ملف PDF (${pageCount} صفحة) لقراءة النصوص والصور والجداول بدقة.`
+            : `تم تجهيز ملف PDF المصوّر (${file.name}) للقراءة البصرية بالذكاء الاصطناعي.`;
+          setVerifiedSummary(msg);
+          showToast(msg);
+          return;
+        }
+
+        // إذا كان أكبر من 12 ميجا، نعتمد على النص المستخرج إذا كان صالحاً
+        const check = validateExtractedText(extractedText);
+        if (!check.valid) {
+          throw new Error(
+            'حجم ملف PDF المصوّر أكبر من 12 ميجابايت. يرجى تقسيمه أو ضغطه ثم إعادة المحاولة.'
+          );
+        }
+
+        setSourceText(extractedText);
+        setUploadedFileName(file.name);
+        const msg = `تم قراءة ملف PDF بنجاح (${pageCount} صفحة) واستخراج النص العربي.`;
+        setVerifiedSummary(msg);
+        showToast(msg);
+        return;
+      }
+
+      // 3. ملفات Word (.docx) أو النصوص (.txt)
+      const { text } = await parseEducationalFile(file, limits.maxPdfPages);
       setSourceText(text);
       setUploadedFileName(file.name);
-      const msg =
-        file.name.toLowerCase().endsWith('.pdf')
-          ? `تم قراءة ملف PDF بنجاح (${pageCount} صفحة) واستخراج النص العربي بدقة.`
-          : `تم استخراج النص من ملف (${file.name}) بنجاح.`;
+      const msg = `تم استخراج النص من ملف (${file.name}) بنجاح.`;
       setVerifiedSummary(msg);
       showToast(msg);
     } catch (err: any) {
       const msg = err?.message || 'تعذر قراءة الملف المرفوع.';
       setFileError(msg);
       setSourceText('');
+      setInlineFile(null);
       showToast(msg, 'error');
       e.target.value = '';
     } finally {
       setIsReadingFile(false);
     }
+  };
+
+  const hasValidSource = () => {
+    if (inlineFile) return { valid: true as const };
+    return validateExtractedText(sourceText);
   };
 
   const handleNextToStep2 = () => {
@@ -125,9 +213,9 @@ export function GeneratorPage({
       return;
     }
 
-    const textCheck = validateExtractedText(sourceText);
-    if (!textCheck.valid) {
-      showToast(textCheck.reason || 'يرجى رفع ملف درس صالح أو لصق نص كافٍ أولاً!', 'error');
+    const sourceCheck = hasValidSource();
+    if (!sourceCheck.valid) {
+      showToast(sourceCheck.reason || 'يرجى رفع ملف درس أو صورة صالحة أو لصق نص كافٍ أولاً!', 'error');
       return;
     }
 
@@ -142,9 +230,9 @@ export function GeneratorPage({
       return;
     }
 
-    const textCheck = validateExtractedText(sourceText);
-    if (!textCheck.valid) {
-      const msg = textCheck.reason || 'النص المصدر غير صالح لتوليد الأسئلة.';
+    const sourceCheck = hasValidSource();
+    if (!sourceCheck.valid) {
+      const msg = sourceCheck.reason || 'المصدر المرفق غير صالح لتوليد الأسئلة.';
       setGenErrorDetail(msg);
       showToast(msg, 'error');
       return;
@@ -172,6 +260,14 @@ export function GeneratorPage({
           ? `توزيع مخصص: ${customConfig.mcqPct}% اختيار من متعدد، ${customConfig.tfPct}% صح وخطأ، ${customConfig.essayPct}% مقالي (مستوى الصعوبة: ${customConfig.difficulty}).`
           : '50% اختيار من متعدد، 20% صح وخطأ، 30% أسئلة مقالية.';
 
+      const sourceBlock = inlineFile
+        ? `المصدر المرفق عبارة عن ملف/صور تعليمية مرفقة مع الرسالة؛ اقرأ جميع النصوص والصور ولقطات الشاشة والجداول بداخلها بدقة واستخرج الأسئلة منها فقط.${
+            sourceText.trim()
+              ? `\nنص مساعد مستخرج من الملف:\n"""\n${sourceText.trim().slice(0, 10000)}\n"""`
+              : ''
+          }`
+        : `المحتوى التعليمي المصدر:\n"""\n${sourceText.trim().slice(0, 22000)}\n"""`;
+
       const structuredPrompt = `
 أنت خبير تربوي متخصص في وضع الامتحانات للمناهج العربية والمصرية بالالتزام التام بالمصدر المرفق فقط.
 يُمنع منعاً باتاً وضع أي سؤال عن هذه التعليمات أو عن بيانات الامتحان الوصفية أو صيغة JSON؛ جميع الأسئلة علمية ومن صلب المادة فقط.
@@ -182,10 +278,7 @@ export function GeneratorPage({
 توزيع الأسئلة المطلوب: ${distributionNote}
 ${trimmedAiPrompt ? `توجيهات إضافية من المعلم: ${trimmedAiPrompt}` : ''}
 
-المحتوى التعليمي المصدر:
-"""
-${sourceText.trim().slice(0, 22000)}
-"""
+${sourceBlock}
 
 أرجع النتيجة بصيغة JSON فقط بدون أي نص خارجي أو علامات markdown، مطابقاً للهيكل التالي بدقة:
 {
@@ -196,7 +289,7 @@ ${sourceText.trim().slice(0, 22000)}
       "options": ["الاختيار الأول", "الاختيار الثاني", "الاختيار الثالث", "الاختيار الرابع"],
       "correctIndex": 0,
       "points": 1,
-      "reference": "رقم الصفحة أو الفقرة من المصدر",
+      "reference": "رقم الصفحة أو الشكل من المصدر",
       "topic": "عنوان الدرس أو الجزئية"
     }
   ],
@@ -212,7 +305,16 @@ ${sourceText.trim().slice(0, 22000)}
 `.trim();
 
       const { data, error } = await supabase.functions.invoke('generate-exam', {
-        body: { prompt: structuredPrompt }
+        body: {
+          prompt: structuredPrompt,
+          model: 'gemini-3-flash',
+          ...(inlineFile
+            ? {
+                fileBase64: inlineFile.base64,
+                mimeType: inlineFile.mimeType
+              }
+            : {})
+        }
       });
 
       if (error || data?.error) {
@@ -320,7 +422,7 @@ ${sourceText.trim().slice(0, 22000)}
               <span>مولّد الامتحانات الذكي</span>
             </h1>
             <p className="text-xs sm:text-sm text-blue-200 mt-1">
-              ارفع ملف PDF أو Word وسيتم استخراج الأسئلة بدقة من المحتوى ونقلك لشاشة الطباعة
+              ارفع ملف PDF (نصي أو مصوّر) أو Word أو صورة وسيتم استخراج الأسئلة بدقة ونقلك لشاشة الطباعة
             </p>
 
             <div className="grid grid-cols-3 gap-2.5 mt-5">
@@ -385,7 +487,7 @@ ${sourceText.trim().slice(0, 22000)}
 
                 <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1.5 rounded-xl">
                   {[
-                    { id: 'doc' as const, label: 'ملف PDF أو Word', icon: FileText },
+                    { id: 'doc' as const, label: 'ملف PDF أو Word أو صورة', icon: FileText },
                     { id: 'paste' as const, label: 'لصق نص الدرس', icon: BookOpen }
                   ].map((m) => {
                     const Icon = m.icon;
@@ -397,6 +499,7 @@ ${sourceText.trim().slice(0, 22000)}
                           setSourceMode(m.id);
                           setFileError('');
                           setVerifiedSummary('');
+                          setInlineFile(null);
                         }}
                         className={`flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                           sourceMode === m.id
@@ -417,18 +520,17 @@ ${sourceText.trim().slice(0, 22000)}
                       <Upload className="w-9 h-9 text-[#1E3A8A]" />
                       <div className="text-sm font-extrabold text-slate-800">
                         {isReadingFile
-                          ? 'جاري قراءة صفحات الملف واستخراج النصوص العربية...'
+                          ? 'جاري قراءة وتجهيز الملف (نصوص وصور)...'
                           : uploadedFileName
                           ? `تم اختيار الملف: ${uploadedFileName}`
-                          : `اضغط لرفع ملف PDF (حتى ${limits.maxPdfPages} صفحة) أو ملف Word (.docx)`}
+                          : `اضغط لرفع ملف PDF (حتى ${limits.maxPdfPages} صفحة) أو Word أو صورة`}
                       </div>
                       <p className="text-xs text-slate-500">
-                        يدعم ملفات PDF النصية (حتى {limits.maxPdfPages} صفحة) وملفات Word (.docx /
-                        .txt)
+                        يدعم ملفات PDF النصية والمصوّرة (Screenshots / Scan) وملفات Word (.docx) والصور (JPG / PNG)
                       </p>
                       <input
                         type="file"
-                        accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        accept=".pdf,.docx,.txt,.png,.jpg,.jpeg,.webp,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*"
                         onChange={handleFileUpload}
                         className="hidden"
                       />
@@ -444,7 +546,7 @@ ${sourceText.trim().slice(0, 22000)}
                         {sourceText && (
                           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-700 leading-relaxed">
                             <div className="font-black text-[#1E3A8A] mb-1">
-                              معاينة النص المستخرج من الملف (تأكد من وضوح الكلمات):
+                              معاينة النص المستخرج من الملف:
                             </div>
                             <p className="line-clamp-3" dir="auto">
                               {sourceText.slice(0, 280)}...
@@ -469,7 +571,10 @@ ${sourceText.trim().slice(0, 22000)}
                     <textarea
                       rows={6}
                       value={sourceText}
-                      onChange={(e) => setSourceText(e.target.value)}
+                      onChange={(e) => {
+                        setSourceText(e.target.value);
+                        setInlineFile(null);
+                      }}
                       placeholder="انسخ فقرات الدرس أو المذكرة هنا لتوليد أسئلة منها..."
                       className="w-full p-3.5 rounded-xl border border-slate-300 text-sm leading-relaxed focus:border-[#1E3A8A] focus:outline-none"
                     />
@@ -535,7 +640,7 @@ ${sourceText.trim().slice(0, 22000)}
                   <ShieldCheck className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
                   <span>
                     <strong>ضمان الالتزام بالمصدر:</strong> لن يتم توليد أي سؤال من خارج المحتوى
-                    المرفوع، مع إرفاق رقم الصفحة والفقرة بجانب كل سؤال.
+                    المرفوع، مع إرفاق رقم الصفحة أو الشكل بجانب كل سؤال.
                   </span>
                 </div>
 

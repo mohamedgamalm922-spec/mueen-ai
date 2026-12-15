@@ -308,6 +308,7 @@ export function ResultsPage({
         {certificateStudent && (
           <CertificateModal
             studentName={certificateStudent.studentName}
+            parentPhone={certificateStudent.parentPhone}
             score={certificateStudent.objectiveScore + certificateStudent.essayScore}
             maxScore={
               certificateStudent.maxObjectiveScore + certificateStudent.maxEssayScore
