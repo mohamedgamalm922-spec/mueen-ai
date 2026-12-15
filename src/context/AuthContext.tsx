@@ -11,6 +11,7 @@ interface AuthContextValue {
   refreshCloudData: () => Promise<void>;
   updateTeacherProfile: (updates: Partial<TeacherProfile>) => Promise<boolean>;
   saveNewExam: (examData: Omit<Exam, 'id' | 'teacherId' | 'createdAt'>) => Promise<Exam | null>;
+  deleteExam: (examId: string) => Promise<boolean>;
   addSubmission: (subData: Omit<Submission, 'id' | 'submittedAt'>) => Promise<boolean>;
   updateEssayScore: (subId: string, newScore: number) => Promise<void>;
   activatePlanCode: (code: string) => Promise<{ ok: boolean; message: string }>;
@@ -127,6 +128,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               }))
             );
           }
+        } else {
+          setSubmissions([]);
         }
       }
     } finally {
@@ -226,6 +229,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return created;
   };
 
+  // حذف امتحان سابق دون التأثير على رصيد الامتحانات المستهلك (examsCreatedCount يظل ثابتاً)
+  const deleteExam = async (examId: string): Promise<boolean> => {
+    if (!teacher || !examId) return false;
+
+    // 1. حذف أي درجات/تصحيحات مرتبطة بهذا الامتحان أولاً
+    await supabase.from('submissions').delete().eq('exam_id', examId);
+
+    // 2. حذف الامتحان نفسه من جدول exams فقط (بدون تعديل exams_created_count في teachers)
+    const { error } = await supabase
+      .from('exams')
+      .delete()
+      .eq('id', examId)
+      .eq('teacher_id', teacher.id);
+
+    if (error) {
+      return false;
+    }
+
+    setExams((prev) => prev.filter((ex) => ex.id !== examId));
+    setSubmissions((prev) => prev.filter((sub) => sub.examId !== examId));
+    return true;
+  };
+
   const addSubmission = async (
     subData: Omit<Submission, 'id' | 'submittedAt'>
   ): Promise<boolean> => {
@@ -307,6 +333,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         refreshCloudData,
         updateTeacherProfile,
         saveNewExam,
+        deleteExam,
         addSubmission,
         updateEssayScore,
         activatePlanCode,

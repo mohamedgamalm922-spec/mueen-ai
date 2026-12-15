@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   Download,
   FileText,
   Lock,
   Printer,
   QrCode,
-  Sparkles
+  Sparkles,
+  Trash2
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ExamHeaderRender } from '../components/ExamHeaderRender';
@@ -31,13 +33,15 @@ export function PreviewPage({
   onUpgradeRequest,
   showToast
 }: PreviewPageProps) {
-  const { teacher, exams } = useAuth();
+  const { teacher, exams, deleteExam } = useAuth();
   const plan = teacher?.plan || 'free';
   const currentExam = exams.find((e) => e.id === selectedExamId) || exams[0] || null;
 
   const [previewModel, setPreviewModel] = useState('أ');
   const [showAnswerKey, setShowAnswerKey] = useState(false);
   const [isExportingDocx, setIsExportingDocx] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   useEffect(() => {
     if (currentExam && !currentExam.variants[previewModel]) {
@@ -74,6 +78,27 @@ export function PreviewPage({
 
   const activeVariant = currentExam.variants[previewModel] || currentExam.variants['أ'];
 
+  const handleConfirmDeleteExam = async () => {
+    setIsDeleting(true);
+    try {
+      const deletedTitle = currentExam.title;
+      const deletedId = currentExam.id;
+      const ok = await deleteExam(deletedId);
+
+      if (!ok) {
+        showToast('تعذر حذف الامتحان. تأكد من صلاحيات الحذف في قاعدة البيانات.', 'error');
+        return;
+      }
+
+      const remaining = exams.filter((ex) => ex.id !== deletedId);
+      onSelectExamId(remaining[0]?.id || '');
+      setShowDeleteConfirm(false);
+      showToast(`تم حذف امتحان "${deletedTitle}" نهائياً.`);
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   const handleDownloadWord = async (includeAnswerKey = false) => {
     if (plan === 'free') {
       const lockMsg =
@@ -99,19 +124,35 @@ export function PreviewPage({
       <div className="max-w-5xl mx-auto space-y-5">
         <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-3 print:hidden">
           <div className="flex flex-wrap items-center gap-2">
-            {exams.length > 1 && (
-              <select
-                value={currentExam.id}
-                onChange={(e) => onSelectExamId(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-extrabold"
+            {/* قائمة اختيار الامتحان السابق + زر الحذف */}
+            <div className="flex items-center gap-1.5">
+              {exams.length > 1 ? (
+                <select
+                  value={currentExam.id}
+                  onChange={(e) => onSelectExamId(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-slate-300 text-xs font-extrabold bg-white focus:border-[#1E3A8A] focus:outline-none"
+                >
+                  {exams.map((ex) => (
+                    <option key={ex.id} value={ex.id}>
+                      {ex.title}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-extrabold text-slate-800">
+                  {currentExam.title}
+                </span>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirm(true)}
+                title="حذف هذا الامتحان"
+                className="p-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-600 transition-colors cursor-pointer"
               >
-                {exams.map((ex) => (
-                  <option key={ex.id} value={ex.id}>
-                    {ex.title}
-                  </option>
-                ))}
-              </select>
-            )}
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
 
             <div className="flex items-center gap-1.5">
               <span className="text-xs font-bold text-slate-500 ml-1">النموذج:</span>
@@ -210,6 +251,56 @@ export function PreviewPage({
             </button>
           </div>
         </div>
+
+        {/* نافذة تأكيد حذف الامتحان */}
+        {showDeleteConfirm && (
+          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 print:hidden">
+            <div className="bg-white rounded-3xl max-w-md w-full p-6 border border-slate-200 shadow-2xl space-y-4">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="font-black text-base text-slate-900">
+                    تأكيد حذف الامتحان نهائياً
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    سيتم مسح الامتحان وجميع نماذجه ونتائجه المسجلة
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs font-extrabold text-slate-800">
+                الامتحان المحدد: <span className="text-[#1E3A8A]">{currentExam.title}</span>
+              </div>
+
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900 leading-relaxed">
+                <strong>تنبيه:</strong> حذف الامتحان السابق يزيله من قائمتك فقط لتنظيم حسابك،{' '}
+                <strong>ولا يُعيد النقطة المستهلكة إلى رصيد الباقة</strong>.
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={() => setShowDeleteConfirm(false)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs hover:bg-slate-50 cursor-pointer"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={handleConfirmDeleteExam}
+                  className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-black text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{isDeleting ? 'جاري الحذف...' : 'نعم، احذف الامتحان'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <div
           id="printable-exam-sheet"
