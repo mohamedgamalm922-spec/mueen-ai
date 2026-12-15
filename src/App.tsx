@@ -1,5 +1,6 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
+  ArrowRight,
   CheckCircle2,
   FileSpreadsheet,
   GraduationCap,
@@ -33,9 +34,20 @@ type ViewName =
   | 'grading'
   | 'results';
 
+const VALID_VIEWS: ViewName[] = [
+  'landing',
+  'auth',
+  'branding',
+  'generator',
+  'preview',
+  'grading',
+  'results'
+];
+
 function MueenShell() {
   const { teacher, isLoading, signOut } = useAuth();
   const [view, setView] = useState<ViewName>('landing');
+  const [viewHistory, setViewHistory] = useState<ViewName[]>([]);
   const [postAuthTarget, setPostAuthTarget] = useState<ViewName>('generator');
   const [selectedExamId, setSelectedExamId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -53,14 +65,81 @@ function MueenShell() {
     setTimeout(() => setToast(null), 4000);
   }, []);
 
+  // تسجيل كل شاشة في سجل المتصفح لدعم زر الرجوع على الموبايل دون الخروج من الموقع
+  const goToView = useCallback(
+    (nextView: ViewName, options?: { replace?: boolean }) => {
+      setMobileMenuOpen(false);
+      setView((current) => {
+        if (current === nextView) return current;
+
+        if (options?.replace) {
+          window.history.replaceState({ view: nextView }, '', `#${nextView}`);
+        } else {
+          setViewHistory((prev) => [...prev, current]);
+          window.history.pushState({ view: nextView }, '', `#${nextView}`);
+        }
+
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return nextView;
+      });
+    },
+    []
+  );
+
+  // الاستماع لزر الرجوع في الهاتف أو المتصفح
+  useEffect(() => {
+    const initialHash = window.location.hash.replace('#', '') as ViewName;
+    const initialView: ViewName = VALID_VIEWS.includes(initialHash) ? initialHash : 'landing';
+
+    window.history.replaceState({ view: initialView }, '', `#${initialView}`);
+    if (initialView !== 'landing') {
+      setView(initialView);
+    }
+
+    const handlePopState = (event: PopStateEvent) => {
+      setMobileMenuOpen(false);
+      setCheckoutPlan(null);
+      setShowAdminModal(false);
+
+      const stateView = event.state?.view as ViewName | undefined;
+      if (stateView && VALID_VIEWS.includes(stateView)) {
+        setView(stateView);
+        setViewHistory((prev) => (prev.length > 0 ? prev.slice(0, -1) : []));
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      // في حال وصل المستخدم لأول نقطة، أبقِه داخل المنصة على الصفحة الرئيسية
+      setView((current) => {
+        if (current !== 'landing') {
+          window.history.pushState({ view: 'landing' }, '', '#landing');
+          return 'landing';
+        }
+        return 'landing';
+      });
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // دالة رجوع صريحة للزر المرئي في الشريط العلوي
+  const handleGoBack = () => {
+    if (viewHistory.length > 0) {
+      window.history.back();
+    } else {
+      goToView('landing', { replace: true });
+    }
+  };
+
   const navigateProtected = (target: ViewName) => {
     setMobileMenuOpen(false);
     if (!teacher) {
       setPostAuthTarget(target);
-      setView('auth');
+      goToView('auth');
       return;
     }
-    setView(target);
+    goToView(target);
   };
 
   const handleUpgradeRequest = (reason?: string) => {
@@ -105,19 +184,33 @@ function MueenShell() {
 
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-xs border-b border-slate-200 print:hidden">
         <div className="w-full px-4 sm:px-8 lg:px-14 h-16 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => setView('landing')}
-            className="flex items-center gap-2.5 cursor-pointer"
-          >
-            <div className="w-10 h-10 rounded-xl bg-[#1E3A8A] text-white flex items-center justify-center shadow-xs">
-              <GraduationCap className="w-6 h-6 text-[#10B981]" />
-            </div>
-            <div className="text-right">
-              <div className="font-black text-lg text-[#1E3A8A] leading-none">مُعِين</div>
-              <div className="text-[10px] font-bold text-slate-500">Mu&apos;een AI</div>
-            </div>
-          </button>
+          <div className="flex items-center gap-2">
+            {view !== 'landing' && (
+              <button
+                type="button"
+                onClick={handleGoBack}
+                title="الرجوع للصفحة السابقة"
+                className="flex items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#1E3A8A] font-extrabold text-xs transition-colors cursor-pointer"
+              >
+                <ArrowRight className="w-4 h-4" />
+                <span className="hidden sm:inline">رجوع</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => goToView('landing')}
+              className="flex items-center gap-2.5 cursor-pointer"
+            >
+              <div className="w-10 h-10 rounded-xl bg-[#1E3A8A] text-white flex items-center justify-center shadow-xs">
+                <GraduationCap className="w-6 h-6 text-[#10B981]" />
+              </div>
+              <div className="text-right">
+                <div className="font-black text-lg text-[#1E3A8A] leading-none">مُعِين</div>
+                <div className="text-[10px] font-bold text-slate-500">Mu&apos;een AI</div>
+              </div>
+            </button>
+          </div>
 
           <nav className="hidden lg:flex items-center gap-1.5">
             {[
@@ -173,7 +266,8 @@ function MueenShell() {
                   type="button"
                   onClick={async () => {
                     await signOut();
-                    setView('landing');
+                    setViewHistory([]);
+                    goToView('landing', { replace: true });
                     showToast('تم تسجيل الخروج بنجاح.');
                   }}
                   title="تسجيل الخروج"
@@ -187,7 +281,7 @@ function MueenShell() {
                 type="button"
                 onClick={() => {
                   setPostAuthTarget('generator');
-                  setView('auth');
+                  goToView('auth');
                 }}
                 className="px-4 py-2 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-xs cursor-pointer"
               >
@@ -218,7 +312,11 @@ function MueenShell() {
                 type="button"
                 key={item.id}
                 onClick={() => navigateProtected(item.id)}
-                className="w-full text-right px-4 py-2.5 rounded-xl text-xs font-extrabold text-slate-800 hover:bg-slate-100 block"
+                className={`w-full text-right px-4 py-2.5 rounded-xl text-xs font-extrabold block ${
+                  view === item.id
+                    ? 'bg-blue-50 text-[#1E3A8A]'
+                    : 'text-slate-800 hover:bg-slate-100'
+                }`}
               >
                 {item.label}
               </button>
@@ -253,7 +351,8 @@ function MueenShell() {
                   onClick={async () => {
                     await signOut();
                     setMobileMenuOpen(false);
-                    setView('landing');
+                    setViewHistory([]);
+                    goToView('landing', { replace: true });
                   }}
                   className="px-3 py-2.5 rounded-xl bg-rose-50 text-rose-700 text-xs font-black"
                 >
@@ -265,7 +364,7 @@ function MueenShell() {
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
-                  setView('auth');
+                  goToView('auth');
                 }}
                 className="w-full py-3 rounded-xl bg-[#10B981] text-slate-950 font-black text-xs"
               >
@@ -287,25 +386,25 @@ function MueenShell() {
 
         {view === 'auth' && (
           <AuthPage
-            onSuccess={() => setView(postAuthTarget)}
-            onBack={() => setView('landing')}
+            onSuccess={() => goToView(postAuthTarget, { replace: true })}
+            onBack={handleGoBack}
             showToast={showToast}
           />
         )}
 
         {view === 'branding' && (
           <BrandingPage
-            onSaved={() => setView('generator')}
+            onSaved={() => goToView('generator')}
             showToast={showToast}
           />
         )}
 
         {view === 'generator' && (
           <GeneratorPage
-            onOpenBranding={() => setView('branding')}
+            onOpenBranding={() => goToView('branding')}
             onExamGenerated={(id) => {
               setSelectedExamId(id);
-              setView('preview');
+              goToView('preview');
             }}
             onUpgradeRequest={handleUpgradeRequest}
             showToast={showToast}
@@ -316,9 +415,9 @@ function MueenShell() {
           <PreviewPage
             selectedExamId={selectedExamId}
             onSelectExamId={setSelectedExamId}
-            onGoToGenerator={() => setView('generator')}
-            onOpenBranding={() => setView('branding')}
-            onOpenGrading={() => setView('grading')}
+            onGoToGenerator={() => goToView('generator')}
+            onOpenBranding={() => goToView('branding')}
+            onOpenGrading={() => goToView('grading')}
             onUpgradeRequest={handleUpgradeRequest}
             showToast={showToast}
           />
@@ -328,8 +427,8 @@ function MueenShell() {
           <GradingPage
             selectedExamId={selectedExamId}
             onSelectExamId={setSelectedExamId}
-            onGoToGenerator={() => setView('generator')}
-            onOpenResults={() => setView('results')}
+            onGoToGenerator={() => goToView('generator')}
+            onOpenResults={() => goToView('results')}
             onUpgradeRequest={handleUpgradeRequest}
             showToast={showToast}
           />
@@ -339,7 +438,7 @@ function MueenShell() {
           <ResultsPage
             selectedExamId={selectedExamId}
             onSelectExamId={setSelectedExamId}
-            onOpenGrading={() => setView('grading')}
+            onOpenGrading={() => goToView('grading')}
             onUpgradeRequest={handleUpgradeRequest}
             showToast={showToast}
           />

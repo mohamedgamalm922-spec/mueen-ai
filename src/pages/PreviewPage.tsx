@@ -78,6 +78,27 @@ export function PreviewPage({
 
   const activeVariant = currentExam.variants[previewModel] || currentExam.variants['أ'];
 
+  // تحديد عنوان القسم الأول والثاني ديناميكياً حسب أنواع الأسئلة الموجودة فعلياً
+  const hasObjective = activeVariant.objectiveQuestions.length > 0;
+  const hasEssay = activeVariant.essayQuestions.length > 0;
+  const hasMcq = activeVariant.objectiveQuestions.some(
+    (q) => q.type !== 'tf' && q.options.length > 2
+  );
+  const hasTf = activeVariant.objectiveQuestions.some(
+    (q) => q.type === 'tf' || q.options.length === 2
+  );
+
+  const objectiveSectionTitle =
+    hasMcq && hasTf
+      ? 'القسم الأول: الأسئلة الموضوعية (اختر الإجابة الصحيحة / صح أم خطأ)'
+      : hasTf
+      ? 'القسم الأول: الأسئلة الموضوعية (ضع علامة صح أو خطأ)'
+      : 'القسم الأول: الأسئلة الموضوعية (اختر الإجابة الصحيحة)';
+
+  const essaySectionTitle = hasObjective
+    ? 'القسم الثاني: الأسئلة المقالية'
+    : 'القسم الأول: الأسئلة المقالية';
+
   const handleConfirmDeleteExam = async () => {
     setIsDeleting(true);
     try {
@@ -312,71 +333,71 @@ export function PreviewPage({
             modelLetter={activeVariant.modelLetter}
           />
 
-          <div className="space-y-4">
-            <div className="flex items-center justify-between bg-slate-100 px-4 py-2 rounded-xl border-r-4 border-[#1E3A8A]">
-              <h3 className="font-black text-sm text-[#1E3A8A]">
-                القسم الأول: الأسئلة الموضوعية (اختر الإجابة الصحيحة / صح أم خطأ)
-              </h3>
-              <span className="text-xs font-extrabold text-slate-600">
-                ({activeVariant.totalObjectivePoints} درجات)
-              </span>
-            </div>
-
+          {hasObjective && (
             <div className="space-y-4">
-              {activeVariant.objectiveQuestions.map((q) => {
-                const optLabels = ['أ', 'ب', 'ج', 'د'];
-                return (
-                  <div
-                    key={q.id}
-                    className="exam-question-card p-3.5 rounded-xl border border-slate-200/80 space-y-2.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="font-bold text-sm text-slate-900 leading-relaxed">
-                        <span className="inline-block ml-1.5 font-black text-[#1E3A8A]">
-                          {q.displayNumber}.
+              <div className="flex items-center justify-between bg-slate-100 px-4 py-2 rounded-xl border-r-4 border-[#1E3A8A]">
+                <h3 className="font-black text-sm text-[#1E3A8A]">{objectiveSectionTitle}</h3>
+                <span className="text-xs font-extrabold text-slate-600">
+                  ({activeVariant.totalObjectivePoints} درجات)
+                </span>
+              </div>
+
+              <div className="space-y-4">
+                {activeVariant.objectiveQuestions.map((q) => {
+                  const optLabels = ['أ', 'ب', 'ج', 'د'];
+                  return (
+                    <div
+                      key={q.id}
+                      className="exam-question-card p-3.5 rounded-xl border border-slate-200/80 space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="font-bold text-sm text-slate-900 leading-relaxed">
+                          <span className="inline-block ml-1.5 font-black text-[#1E3A8A]">
+                            {q.displayNumber}.
+                          </span>
+                          {q.text}
+                        </div>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-[#1E3A8A] shrink-0">
+                          {q.reference}
                         </span>
-                        {q.text}
                       </div>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-[#1E3A8A] shrink-0">
-                        {q.reference}
-                      </span>
-                    </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pr-4">
-                      {q.options.map((opt, idx) => {
-                        const isCorrect = idx === q.correctIndex;
-                        return (
-                          <div
-                            key={idx}
-                            className={`text-xs font-semibold px-3 py-2 rounded-lg border flex items-center justify-between ${
-                              showAnswerKey && isCorrect
-                                ? 'bg-emerald-50 border-[#10B981] text-emerald-950 font-extrabold'
-                                : 'bg-slate-50/70 border-slate-200 text-slate-800'
-                            }`}
-                          >
-                            <span>
-                              <strong className="ml-1.5 text-[#1E3A8A]">
-                                ({optLabels[idx] || idx + 1})
-                              </strong>
-                              {opt}
-                            </span>
-                            {showAnswerKey && isCorrect && (
-                              <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
-                            )}
-                          </div>
-                        );
-                      })}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pr-4">
+                        {q.options.map((opt, idx) => {
+                          const isCorrect = idx === q.correctIndex;
+                          return (
+                            <div
+                              key={idx}
+                              className={`text-xs font-semibold px-3 py-2 rounded-lg border flex items-center justify-between ${
+                                showAnswerKey && isCorrect
+                                  ? 'bg-emerald-50 border-[#10B981] text-emerald-950 font-extrabold'
+                                  : 'bg-slate-50/70 border-slate-200 text-slate-800'
+                              }`}
+                            >
+                              <span>
+                                <strong className="ml-1.5 text-[#1E3A8A]">
+                                  ({optLabels[idx] || idx + 1})
+                                </strong>
+                                {opt}
+                              </span>
+                              {showAnswerKey && isCorrect && (
+                                <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
 
-          {activeVariant.essayQuestions.length > 0 && (
+          {hasEssay && (
             <div className="space-y-4 pt-2">
               <div className="flex items-center justify-between bg-slate-100 px-4 py-2 rounded-xl border-r-4 border-[#10B981]">
-                <h3 className="font-black text-sm text-[#1E3A8A]">القسم الثاني: الأسئلة المقالية</h3>
+                <h3 className="font-black text-sm text-[#1E3A8A]">{essaySectionTitle}</h3>
                 <span className="text-xs font-extrabold text-slate-600">
                   ({activeVariant.totalEssayPoints} درجات)
                 </span>
