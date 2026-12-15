@@ -11,8 +11,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
-  Upload,
-  Youtube
+  Upload
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
@@ -27,6 +26,19 @@ interface GeneratorPageProps {
 }
 
 const MAX_INLINE_FILE_BYTES = 12 * 1024 * 1024; // 12 ميجابايت حد أقصى للملفات المصورة
+
+function YoutubeIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
+    </svg>
+  );
+}
 
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -513,7 +525,7 @@ ${sourceBlock}
                   {[
                     { id: 'doc' as const, label: 'ملف PDF أو Word أو صورة', icon: FileText, proOnly: false },
                     { id: 'paste' as const, label: 'لصق نص الدرس', icon: BookOpen, proOnly: false },
-                    { id: 'youtube' as const, label: 'رابط فيديو يوتيوب', icon: Youtube, proOnly: true }
+                    { id: 'youtube' as const, label: 'رابط فيديو يوتيوب', icon: YoutubeIcon, proOnly: true }
                   ].map((m) => {
                     const Icon = m.icon;
                     const isLocked = m.proOnly && plan === 'free';
@@ -632,7 +644,7 @@ ${sourceBlock}
                   <div className="bg-rose-50/40 border-2 border-rose-200 rounded-2xl p-5 space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <label className="flex items-center gap-2 text-xs font-black text-slate-900">
-                        <Youtube className="w-5 h-5 text-rose-600" />
+                        <YoutubeIcon className="w-5 h-5 text-rose-600" />
                         <span>رابط فيديو الشرح على YouTube:</span>
                       </label>
                       <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
