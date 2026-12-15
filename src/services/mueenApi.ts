@@ -10,9 +10,10 @@ export const supabase =
     ? createClient(supabaseUrl, supabaseAnonKey)
     : null;
 
-// 2. توليد أسئلة حقيقية من محتوى الدرس باستخدام Gemini API
+// 2. توليد أسئلة حقيقية من محتوى الدرس أو فيديو يوتيوب باستخدام Gemini 3 Flash
 export async function generateRealExamWithGemini(params: {
-  lessonText: string;
+  lessonText?: string;
+  youtubeUrl?: string;
   gradeLevel: string;
   subject: string;
   mcqCount: number;
@@ -24,15 +25,22 @@ export async function generateRealExamWithGemini(params: {
     throw new Error('مفتاح VITE_GEMINI_API_KEY غير موجود في إعدادات السيرفر.');
   }
 
+  const sourceInstruction = params.youtubeUrl
+    ? `اعتمد في جميع الأسئلة على محتوى فيديو اليوتيوب المرفق فقط (الشرح الصوتي والسبورة والشرائح)، واذكر الدقيقة التقريبية لكل سؤال.`
+    : `اعتمد في جميع الأسئلة على نص الدرس المرفق فقط دون أي معلومات من خارج النص:\n${(
+        params.lessonText || ''
+      ).slice(0, 25000)}`;
+
   const prompt = `أنت خبير تربوي ومصمم امتحانات للمناهج المصرية.
-قم بإنشاء امتحان احترافي باللغة العربية بناءً على نص الدرس المرفق فقط دون أي معلومات من خارج النص.
+قم بإنشاء امتحان احترافي باللغة العربية.
+${sourceInstruction}
 - المادة: ${params.subject}
 - الصف الدراسي: ${params.gradeLevel}
 - مستوى الصعوبة: ${params.difficulty}
 - المطلوب بدقة:
-  * ${params.mcqCount} أسئلة اختيار من متعدد (4 اختيارات لكل سؤال).
-  * ${params.tfCount} أسئلة صح أم خطأ.
-  * ${params.essayCount} أسئلة مقالية قصيرة مع الإجابة النموذجية.
+  - ${params.mcqCount} أسئلة اختيار من متعدد (4 اختيارات لكل سؤال).
+  - ${params.tfCount} أسئلة صح أم خطأ.
+  - ${params.essayCount} أسئلة مقالية قصيرة مع الإجابة النموذجية.
 
 أرجع النتيجة بصيغة JSON فقط بدون أي نص إضافي أو علامات markdown، بهذا الهيكل الدقيق:
 {
@@ -46,18 +54,28 @@ export async function generateRealExamWithGemini(params: {
   "essay": [
     { "id": 1, "question": "نص السؤال المقالي", "modelAnswer": "الإجابة النموذجية", "topic": "اسم الجزئية في الدرس", "points": 2 }
   ]
-}
+}`;
 
-نص الدرس:
-${params.lessonText.slice(0, 25000)}`;
+  const parts: any[] = [];
+  if (params.youtubeUrl) {
+    parts.push({
+      fileData: {
+        mimeType: 'video/mp4',
+        fileUri: params.youtubeUrl.trim(),
+      },
+    });
+  }
+  parts.push({ text: prompt });
 
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiApiKey)}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${encodeURIComponent(
+      geminiApiKey
+    )}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
+        contents: [{ parts }],
         generationConfig: {
           temperature: 0.3,
           responseMimeType: 'application/json',

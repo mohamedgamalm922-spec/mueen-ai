@@ -11,7 +11,8 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
-  Upload
+  Upload,
+  Youtube
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
@@ -40,6 +41,13 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
+function isValidYoutubeUrl(url: string): boolean {
+  const trimmed = url.trim();
+  return /^(https?:\/\/)?(www\.|m\.)?(youtube\.com\/(watch\?v=|shorts\/|embed\/)|youtu\.be\/)[\w-]{6,}/i.test(
+    trimmed
+  );
+}
+
 export function GeneratorPage({
   onOpenBranding,
   onExamGenerated,
@@ -59,7 +67,8 @@ export function GeneratorPage({
   const [examTitle, setExamTitle] = useState('');
   const [gradeLevel, setGradeLevel] = useState('الصف الأول الثانوي');
 
-  const [sourceMode, setSourceMode] = useState<'doc' | 'paste'>('doc');
+  const [sourceMode, setSourceMode] = useState<'doc' | 'paste' | 'youtube'>('doc');
+  const [youtubeUrl, setYoutubeUrl] = useState('');
   const [uploadedFileName, setUploadedFileName] = useState('');
   const [verifiedSummary, setVerifiedSummary] = useState('');
   const [isReadingFile, setIsReadingFile] = useState(false);
@@ -85,8 +94,9 @@ export function GeneratorPage({
     if (plan === 'free') {
       if (variantsCount > 1) setVariantsCount(1);
       if (questionCount > 15) setQuestionCount(15);
+      if (sourceMode === 'youtube') setSourceMode('doc');
     }
-  }, [plan, variantsCount, questionCount]);
+  }, [plan, variantsCount, questionCount, sourceMode]);
 
   const handleSelectQuestionCount = (rawVal: string | number) => {
     const num = Math.max(5, Math.min(60, Number(rawVal) || 5));
@@ -116,7 +126,6 @@ export function GeneratorPage({
     const isPdf = file.type === 'application/pdf' || lowerName.endsWith('.pdf');
 
     try {
-      // 1. إذا كان الملف صورة مباشرة (صفحة كتاب مصورة أو سكرين شوت)
       if (isImage) {
         if (file.size > MAX_INLINE_FILE_BYTES) {
           throw new Error('حجم الصورة كبير جداً. يرجى اختيار صورة أقل من 12 ميجابايت.');
@@ -131,7 +140,6 @@ export function GeneratorPage({
         return;
       }
 
-      // 2. إذا كان PDF (نستخرج النص + نرفق الملف بصرياً لقراءة الصور ولقطات الشاشة بداخله)
       if (isPdf) {
         let extractedText = '';
         let pageCount = 0;
@@ -141,13 +149,11 @@ export function GeneratorPage({
           extractedText = parsed.text || '';
           pageCount = parsed.pageCount || 0;
         } catch (pdfParseErr: any) {
-          // إذا فشل استخراج النص لأن الـ PDF مصوّر (Scan)، نتحقق فقط أنه لم يتجاوز حد الصفحات
           if (pdfParseErr?.message?.includes('صفحة')) {
             throw pdfParseErr;
           }
         }
 
-        // نرفق الـ PDF كبيانات مرئية إذا كان حجمه مناسباً ليقرأ الصور والجداول بداخله
         if (file.size <= MAX_INLINE_FILE_BYTES) {
           const base64 = await fileToBase64(file);
           setInlineFile({ base64, mimeType: 'application/pdf' });
@@ -161,7 +167,6 @@ export function GeneratorPage({
           return;
         }
 
-        // إذا كان أكبر من 12 ميجا، نعتمد على النص المستخرج إذا كان صالحاً
         const check = validateExtractedText(extractedText);
         if (!check.valid) {
           throw new Error(
@@ -177,7 +182,6 @@ export function GeneratorPage({
         return;
       }
 
-      // 3. ملفات Word (.docx) أو النصوص (.txt)
       const { text } = await parseEducationalFile(file, limits.maxPdfPages);
       setSourceText(text);
       setUploadedFileName(file.name);
@@ -197,6 +201,21 @@ export function GeneratorPage({
   };
 
   const hasValidSource = () => {
+    if (sourceMode === 'youtube') {
+      if (plan === 'free') {
+        return {
+          valid: false as const,
+          reason: 'إنشاء امتحان من فيديو يوتيوب متاح في الباقة الشهرية وباقة الترم فقط.'
+        };
+      }
+      if (!isValidYoutubeUrl(youtubeUrl)) {
+        return {
+          valid: false as const,
+          reason: 'يرجى إدخال رابط فيديو يوتيوب صحيح (مثل: https://www.youtube.com/watch?v=...).'
+        };
+      }
+      return { valid: true as const };
+    }
     if (inlineFile) return { valid: true as const };
     return validateExtractedText(sourceText);
   };
@@ -215,7 +234,7 @@ export function GeneratorPage({
 
     const sourceCheck = hasValidSource();
     if (!sourceCheck.valid) {
-      showToast(sourceCheck.reason || 'يرجى رفع ملف درس أو صورة صالحة أو لصق نص كافٍ أولاً!', 'error');
+      showToast(sourceCheck.reason || 'يرجى إدخال مصدر صالح للدرس أولاً!', 'error');
       return;
     }
 
@@ -260,13 +279,16 @@ export function GeneratorPage({
           ? `توزيع مخصص: ${customConfig.mcqPct}% اختيار من متعدد، ${customConfig.tfPct}% صح وخطأ، ${customConfig.essayPct}% مقالي (مستوى الصعوبة: ${customConfig.difficulty}).`
           : '50% اختيار من متعدد، 20% صح وخطأ، 30% أسئلة مقالية.';
 
-      const sourceBlock = inlineFile
-        ? `المصدر المرفق عبارة عن ملف/صور تعليمية مرفقة مع الرسالة؛ اقرأ جميع النصوص والصور ولقطات الشاشة والجداول بداخلها بدقة واستخرج الأسئلة منها فقط.${
-            sourceText.trim()
-              ? `\nنص مساعد مستخرج من الملف:\n"""\n${sourceText.trim().slice(0, 10000)}\n"""`
-              : ''
-          }`
-        : `المحتوى التعليمي المصدر:\n"""\n${sourceText.trim().slice(0, 22000)}\n"""`;
+      const sourceBlock =
+        sourceMode === 'youtube'
+          ? `المصدر المرفق هو فيديو شرح تعليمي على يوتيوب على الرابط التالي: ${youtubeUrl.trim()}\nشاهد واستمع إلى محتوى الفيديو وما يُعرض على السبورة أو الشرائح بالكامل، واستخرج الأسئلة من الشرح الوارد في هذا الفيديو فقط، واذكر في حقل "reference" الدقيقة التقريبية (مثل: الدقيقة 04:15) لكل سؤال.`
+          : inlineFile
+          ? `المصدر المرفق عبارة عن ملف/صور تعليمية مرفقة مع الرسالة؛ اقرأ جميع النصوص والصور ولقطات الشاشة والجداول بداخلها بدقة واستخرج الأسئلة منها فقط.${
+              sourceText.trim()
+                ? `\nنص مساعد مستخرج من الملف:\n"""\n${sourceText.trim().slice(0, 10000)}\n"""`
+                : ''
+            }`
+          : `المحتوى التعليمي المصدر:\n"""\n${sourceText.trim().slice(0, 22000)}\n"""`;
 
       const structuredPrompt = `
 أنت خبير تربوي متخصص في وضع الامتحانات للمناهج العربية والمصرية بالالتزام التام بالمصدر المرفق فقط.
@@ -289,7 +311,7 @@ ${sourceBlock}
       "options": ["الاختيار الأول", "الاختيار الثاني", "الاختيار الثالث", "الاختيار الرابع"],
       "correctIndex": 0,
       "points": 1,
-      "reference": "رقم الصفحة أو الشكل من المصدر",
+      "reference": "رقم الصفحة أو الدقيقة من الفيديو",
       "topic": "عنوان الدرس أو الجزئية"
     }
   ],
@@ -307,8 +329,9 @@ ${sourceBlock}
       const { data, error } = await supabase.functions.invoke('generate-exam', {
         body: {
           prompt: structuredPrompt,
-          model: 'gemini-3-flash',
-          ...(inlineFile
+          model: 'gemini-3-flash-preview',
+          ...(sourceMode === 'youtube' ? { youtubeUrl: youtubeUrl.trim() } : {}),
+          ...(inlineFile && sourceMode === 'doc'
             ? {
                 fileBase64: inlineFile.base64,
                 mimeType: inlineFile.mimeType
@@ -422,7 +445,7 @@ ${sourceBlock}
               <span>مولّد الامتحانات الذكي</span>
             </h1>
             <p className="text-xs sm:text-sm text-blue-200 mt-1">
-              ارفع ملف PDF (نصي أو مصوّر) أو Word أو صورة وسيتم استخراج الأسئلة بدقة ونقلك لشاشة الطباعة
+              ارفع ملف PDF أو Word أو صورة، أو الصق نص الدرس أو رابط فيديو يوتيوب لتوليد الأسئلة بدقة
             </p>
 
             <div className="grid grid-cols-3 gap-2.5 mt-5">
@@ -485,36 +508,58 @@ ${sourceBlock}
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1.5 rounded-xl">
+                {/* تبويبات اختيار مصدر الدرس (ملف / نص / رابط يوتيوب للباقات Pro) */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-slate-100 p-1.5 rounded-xl">
                   {[
-                    { id: 'doc' as const, label: 'ملف PDF أو Word أو صورة', icon: FileText },
-                    { id: 'paste' as const, label: 'لصق نص الدرس', icon: BookOpen }
+                    { id: 'doc' as const, label: 'ملف PDF أو Word أو صورة', icon: FileText, proOnly: false },
+                    { id: 'paste' as const, label: 'لصق نص الدرس', icon: BookOpen, proOnly: false },
+                    { id: 'youtube' as const, label: 'رابط فيديو يوتيوب', icon: Youtube, proOnly: true }
                   ].map((m) => {
                     const Icon = m.icon;
+                    const isLocked = m.proOnly && plan === 'free';
                     return (
                       <button
                         type="button"
                         key={m.id}
                         onClick={() => {
+                          if (isLocked) {
+                            const msg =
+                              'توليد الامتحانات من روابط فيديوهات يوتيوب متاح في الباقة الشهرية وباقة الترم فقط.';
+                            showToast(msg, 'error');
+                            onUpgradeRequest(msg);
+                            return;
+                          }
                           setSourceMode(m.id);
                           setFileError('');
                           setVerifiedSummary('');
                           setInlineFile(null);
                         }}
-                        className={`flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                        className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                           sourceMode === m.id
                             ? 'bg-white text-[#1E3A8A] shadow-2xs'
+                            : isLocked
+                            ? 'text-slate-500 hover:text-slate-700'
                             : 'text-slate-600'
                         }`}
                       >
-                        <Icon className="w-4 h-4" />
+                        <Icon
+                          className={`w-4 h-4 shrink-0 ${
+                            m.id === 'youtube' ? 'text-rose-600' : ''
+                          }`}
+                        />
                         <span>{m.label}</span>
+                        {isLocked && (
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">
+                            <Lock className="w-2.5 h-2.5" />
+                            Pro
+                          </span>
+                        )}
                       </button>
                     );
                   })}
                 </div>
 
-                {sourceMode === 'doc' ? (
+                {sourceMode === 'doc' && (
                   <div className="space-y-3">
                     <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 hover:border-[#1E3A8A] rounded-2xl p-7 bg-slate-50 cursor-pointer text-center space-y-2 transition-colors">
                       <Upload className="w-9 h-9 text-[#1E3A8A]" />
@@ -563,7 +608,9 @@ ${sourceBlock}
                       </div>
                     )}
                   </div>
-                ) : (
+                )}
+
+                {sourceMode === 'paste' && (
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1.5">
                       الصق نص الدرس أو الملخص هنا:
@@ -578,6 +625,33 @@ ${sourceBlock}
                       placeholder="انسخ فقرات الدرس أو المذكرة هنا لتوليد أسئلة منها..."
                       className="w-full p-3.5 rounded-xl border border-slate-300 text-sm leading-relaxed focus:border-[#1E3A8A] focus:outline-none"
                     />
+                  </div>
+                )}
+
+                {sourceMode === 'youtube' && (
+                  <div className="bg-rose-50/40 border-2 border-rose-200 rounded-2xl p-5 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 text-xs font-black text-slate-900">
+                        <Youtube className="w-5 h-5 text-rose-600" />
+                        <span>رابط فيديو الشرح على YouTube:</span>
+                      </label>
+                      <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
+                        مفعّل لباقتك (Pro)
+                      </span>
+                    </div>
+
+                    <input
+                      type="url"
+                      dir="ltr"
+                      value={youtubeUrl}
+                      onChange={(e) => setYoutubeUrl(e.target.value)}
+                      placeholder="https://www.youtube.com/watch?v=..."
+                      className="w-full px-3.5 py-3 rounded-xl border border-slate-300 bg-white text-sm font-mono text-left focus:border-[#1E3A8A] focus:outline-none"
+                    />
+
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      سيقوم الذكاء الاصطناعي بتحليل شرح الفيديو صوتاً وصورة (بما في ذلك السبورة والشرائح) واستخراج الأسئلة مع رقم الدقيقة لكل سؤال.
+                    </p>
                   </div>
                 )}
 
@@ -640,7 +714,7 @@ ${sourceBlock}
                   <ShieldCheck className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
                   <span>
                     <strong>ضمان الالتزام بالمصدر:</strong> لن يتم توليد أي سؤال من خارج المحتوى
-                    المرفوع، مع إرفاق رقم الصفحة أو الشكل بجانب كل سؤال.
+                    المرفوع، مع إرفاق رقم الصفحة أو الدقيقة بجانب كل سؤال.
                   </span>
                 </div>
 
@@ -889,6 +963,12 @@ ${sourceBlock}
                   </p>
                   <p>
                     - <strong>المادة والصف:</strong> {teacher?.subject || 'عام'} — {gradeLevel}
+                  </p>
+                  <p>
+                    - <strong>المصدر:</strong>{' '}
+                    {sourceMode === 'youtube'
+                      ? 'فيديو شرح يوتيوب'
+                      : uploadedFileName || 'نص درس مكتوب'}
                   </p>
                   <p>
                     - <strong>عدد الأسئلة:</strong> {questionCount} سؤال (
