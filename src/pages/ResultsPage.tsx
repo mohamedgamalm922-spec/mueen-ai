@@ -19,6 +19,20 @@ interface ResultsPageProps {
   showToast: (msg: string, type?: 'success' | 'error') => void;
 }
 
+function formatEgyptWhatsApp(phone?: string): string {
+  if (!phone) return '';
+  const ascii = phone
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+  const digits = ascii.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0020')) return digits.slice(2);
+  if (digits.startsWith('20') && digits.length >= 12) return digits;
+  if (digits.startsWith('01') && digits.length === 11) return `2${digits}`;
+  if (digits.startsWith('1') && digits.length === 10) return `20${digits}`;
+  return digits;
+}
+
 export function ResultsPage({
   selectedExamId,
   onSelectExamId,
@@ -89,12 +103,13 @@ export function ResultsPage({
       } / ${teacher?.fullName || ''}`
     );
 
-    const cleanPhone = (sub.parentPhone || '').replace(/\D/g, '');
-    const waPhone = cleanPhone.startsWith('0') ? `2${cleanPhone}` : cleanPhone;
-    const url = waPhone
-      ? `https://wa.me/${waPhone}?text=${text}`
-      : `https://wa.me/?text=${text}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
+    const waPhone = formatEgyptWhatsApp(sub.parentPhone);
+    if (!waPhone) {
+      showToast('لا يوجد رقم هاتف مسجّل لولي أمر هذا الطالب.', 'error');
+      return;
+    }
+
+    window.location.href = `https://api.whatsapp.com/send?phone=${waPhone}&text=${text}`;
   };
 
   const handleOpenCertificate = (sub: Submission) => {
