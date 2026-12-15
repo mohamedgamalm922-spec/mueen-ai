@@ -1,5 +1,13 @@
 import React, { useState } from 'react';
-import { AlertCircle, GraduationCap, LogIn, MailCheck, UserPlus } from 'lucide-react';
+import {
+  AlertCircle,
+  GraduationCap,
+  KeyRound,
+  LogIn,
+  MailCheck,
+  Send,
+  UserPlus
+} from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../context/AuthContext';
 
@@ -11,13 +19,14 @@ interface AuthPageProps {
 
 export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
   const { refreshCloudData } = useAuth();
-  const [authMode, setAuthMode] = useState<'register' | 'login'>('register');
+  const [authMode, setAuthMode] = useState<'register' | 'login' | 'forgot'>('register');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [subject, setSubject] = useState('');
   const [authError, setAuthError] = useState('');
   const [pendingEmail, setPendingEmail] = useState('');
+  const [resetSentEmail, setResetSentEmail] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
   const handleResendVerification = async () => {
@@ -34,6 +43,37 @@ export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
       } else {
         showToast('تم إعادة إرسال رابط التأكيد إلى بريدك الإلكتروني!');
       }
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleSendResetEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail) {
+      const msg = 'يرجى إدخال بريدك الإلكتروني المسجّل أولاً.';
+      setAuthError(msg);
+      showToast(msg, 'error');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
+        redirectTo: window.location.origin
+      });
+
+      if (error) {
+        setAuthError(error.message);
+        showToast(error.message, 'error');
+        return;
+      }
+
+      setResetSentEmail(normalizedEmail);
+      showToast('تم إرسال رابط استعادة كلمة المرور إلى بريدك الإلكتروني!');
     } finally {
       setIsLoading(false);
     }
@@ -135,6 +175,41 @@ export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
     }
   };
 
+  if (resetSentEmail) {
+    return (
+      <div className="w-full px-4 py-12 flex items-center justify-center">
+        <div className="bg-white rounded-3xl max-w-md w-full p-7 border border-slate-200 shadow-xl text-center space-y-5">
+          <div className="w-16 h-16 rounded-2xl bg-blue-50 text-[#1E3A8A] flex items-center justify-center mx-auto border border-blue-200">
+            <KeyRound className="w-8 h-8 text-[#10B981]" />
+          </div>
+          <h2 className="text-xl font-black text-[#1E3A8A]">
+            تحقق من بريدك لإعادة تعيين كلمة المرور
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+            أرسلنا رابط تعيين كلمة مرور جديدة إلى البريد التالي:
+            <br />
+            <strong dir="ltr" className="font-mono text-slate-900">
+              {resetSentEmail}
+            </strong>
+            <br />
+            افتح الرسالة (وتفقد مجلد Spam إن لم تجدها في الوارد) واضغط على الرابط لإدخال كلمة المرور الجديدة.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setResetSentEmail('');
+              setAuthMode('login');
+              setAuthError('');
+            }}
+            className="w-full py-3.5 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-black text-xs sm:text-sm cursor-pointer"
+          >
+            العودة إلى تسجيل الدخول
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (pendingEmail) {
     return (
       <div className="w-full px-4 py-12 flex items-center justify-center">
@@ -187,41 +262,49 @@ export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
             <GraduationCap className="w-6 h-6 text-[#10B981]" />
           </div>
           <h1 className="text-2xl font-black text-[#1E3A8A]">
-            {authMode === 'register' ? 'إنشاء حساب معلم مجاني' : 'تسجيل الدخول إلى مُعِين'}
+            {authMode === 'register'
+              ? 'إنشاء حساب معلم مجاني'
+              : authMode === 'forgot'
+              ? 'استعادة كلمة المرور'
+              : 'تسجيل الدخول إلى مُعِين'}
           </h1>
           <p className="text-xs text-slate-500">
             {authMode === 'register'
               ? 'أنشئ حسابك السحابي لحفظ امتحاناتك وباقتك والوصول إليها من الموبايل واللابتوب'
+              : authMode === 'forgot'
+              ? 'أدخل بريدك الإلكتروني المسجّل وسنرسل لك رابطاً لتعيين كلمة مرور جديدة'
               : 'أدخل البريد الإلكتروني وكلمة المرور الخاصة بحسابك المسجّل'}
           </p>
         </div>
 
-        <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
-          <button
-            type="button"
-            onClick={() => {
-              setAuthMode('register');
-              setAuthError('');
-            }}
-            className={`py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
-              authMode === 'register' ? 'bg-white text-[#1E3A8A] shadow-2xs' : 'text-slate-600'
-            }`}
-          >
-            إنشاء حساب جديد
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAuthMode('login');
-              setAuthError('');
-            }}
-            className={`py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
-              authMode === 'login' ? 'bg-white text-[#1E3A8A] shadow-2xs' : 'text-slate-600'
-            }`}
-          >
-            تسجيل الدخول
-          </button>
-        </div>
+        {authMode !== 'forgot' && (
+          <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('register');
+                setAuthError('');
+              }}
+              className={`py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                authMode === 'register' ? 'bg-white text-[#1E3A8A] shadow-2xs' : 'text-slate-600'
+              }`}
+            >
+              إنشاء حساب جديد
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('login');
+                setAuthError('');
+              }}
+              className={`py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                authMode === 'login' ? 'bg-white text-[#1E3A8A] shadow-2xs' : 'text-slate-600'
+              }`}
+            >
+              تسجيل الدخول
+            </button>
+          </div>
+        )}
 
         {authError && (
           <div className="bg-rose-50 border border-rose-300 text-rose-900 rounded-xl p-3 text-xs font-extrabold flex items-start gap-2 leading-relaxed">
@@ -230,85 +313,140 @@ export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {authMode === 'register' && (
-            <>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  اسم المعلم بالكامل *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="مثال: محمد جمال"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:border-[#1E3A8A] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  المادة الدراسية *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={subject}
-                  onChange={(e) => setSubject(e.target.value)}
-                  placeholder="مثال: الأحياء / الفيزياء / اللغة العربية"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:border-[#1E3A8A] focus:outline-none"
-                />
-              </div>
-            </>
-          )}
+        {authMode === 'forgot' ? (
+          <form onSubmit={handleSendResetEmail} className="space-y-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                البريد الإلكتروني المسجّل *
+              </label>
+              <input
+                type="email"
+                required
+                dir="ltr"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="teacher@example.com"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-left focus:border-[#1E3A8A] focus:outline-none"
+              />
+            </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              البريد الإلكتروني الحقيقي *
-            </label>
-            <input
-              type="email"
-              required
-              dir="ltr"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="teacher@example.com"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-left focus:border-[#1E3A8A] focus:outline-none"
-            />
-          </div>
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="w-full py-3.5 px-4 rounded-xl bg-[#1E3A8A] hover:bg-blue-800 text-white font-black text-sm shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+            >
+              <Send className="w-4 h-4 text-[#10B981]" />
+              <span>{isLoading ? 'جاري الإرسال...' : 'إرسال رابط استعادة كلمة المرور'}</span>
+            </button>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">كلمة المرور *</label>
-            <input
-              type="password"
-              required
-              dir="ltr"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-left focus:border-[#1E3A8A] focus:outline-none"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={isLoading}
-            className="w-full py-3.5 px-4 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-sm shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-          >
-            {authMode === 'register' ? (
-              <UserPlus className="w-4 h-4" />
-            ) : (
-              <LogIn className="w-4 h-4" />
+            <div className="text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('login');
+                  setAuthError('');
+                }}
+                className="text-xs font-extrabold text-[#1E3A8A] hover:underline cursor-pointer"
+              >
+                العودة لتسجيل الدخول
+              </button>
+            </div>
+          </form>
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {authMode === 'register' && (
+              <>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    اسم المعلم بالكامل *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="مثال: محمد جمال"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:border-[#1E3A8A] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    المادة الدراسية *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={subject}
+                    onChange={(e) => setSubject(e.target.value)}
+                    placeholder="مثال: الأحياء / الفيزياء / اللغة العربية"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:border-[#1E3A8A] focus:outline-none"
+                  />
+                </div>
+              </>
             )}
-            <span>
-              {isLoading
-                ? 'جاري المعالجة...'
-                : authMode === 'register'
-                ? 'إنشاء الحساب وإرسال رابط التأكيد'
-                : 'تسجيل الدخول'}
-            </span>
-          </button>
-        </form>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                البريد الإلكتروني الحقيقي *
+              </label>
+              <input
+                type="email"
+                required
+                dir="ltr"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="teacher@example.com"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-left focus:border-[#1E3A8A] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-bold text-slate-700">كلمة المرور *</label>
+                {authMode === 'login' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('forgot');
+                      setAuthError('');
+                    }}
+                    className="text-xs font-extrabold text-[#1E3A8A] hover:underline cursor-pointer"
+                  >
+                    نسيت كلمة المرور؟
+                  </button>
+                )}
+              </div>
+              <input
+                type="password"
+                required
+                dir="ltr"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-left focus:border-[#1E3A8A] focus:outline-none"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="w-full py-3.5 px-4 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-sm shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+            >
+              {authMode === 'register' ? (
+                <UserPlus className="w-4 h-4" />
+              ) : (
+                <LogIn className="w-4 h-4" />
+              )}
+              <span>
+                {isLoading
+                  ? 'جاري المعالجة...'
+                  : authMode === 'register'
+                  ? 'إنشاء الحساب وإرسال رابط التأكيد'
+                  : 'تسجيل الدخول'}
+              </span>
+            </button>
+          </form>
+        )}
 
         <div className="text-center pt-1">
           <button

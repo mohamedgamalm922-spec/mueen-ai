@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   FileSpreadsheet,
   GraduationCap,
+  KeyRound,
   LogOut,
   Menu,
   Printer,
@@ -14,6 +15,7 @@ import {
   X
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { supabase } from './lib/supabase';
 import { PLAN_LIMITS } from './lib/variantBuilder';
 import { LandingPage } from './pages/LandingPage';
 import { AuthPage } from './pages/AuthPage';
@@ -59,11 +61,58 @@ function MueenShell() {
   } | null>(null);
   const [showAdminModal, setShowAdminModal] = useState(false);
 
+  // نافذة تعيين كلمة مرور جديدة عند الضغط على رابط الاستعادة في البريد الإلكتروني
+  const [showPasswordResetModal, setShowPasswordResetModal] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
+
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
   const showToast = useCallback((msg: string, type: 'success' | 'error' = 'success') => {
     setToast({ msg, type });
     setTimeout(() => setToast(null), 4000);
   }, []);
+
+  // الاستماع لحدث استعادة كلمة المرور من Supabase Auth
+  useEffect(() => {
+    const { data: authListener } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setShowPasswordResetModal(true);
+      }
+    });
+
+    return () => {
+      authListener.subscription.unsubscribe();
+    };
+  }, []);
+
+  const handleSaveNewPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newPassword.trim();
+    if (trimmed.length < 6) {
+      showToast('كلمة المرور الجديدة يجب أن تكون 6 أحرف أو أرقام على الأقل.', 'error');
+      return;
+    }
+    if (trimmed !== confirmNewPassword.trim()) {
+      showToast('كلمتا المرور غير متطابقتين.', 'error');
+      return;
+    }
+
+    setIsUpdatingPassword(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: trimmed });
+      if (error) {
+        showToast(error.message, 'error');
+        return;
+      }
+      setShowPasswordResetModal(false);
+      setNewPassword('');
+      setConfirmNewPassword('');
+      showToast('تم تحديث كلمة المرور بنجاح! يمكنك متابعة استخدام المنصة الآن.');
+    } finally {
+      setIsUpdatingPassword(false);
+    }
+  };
 
   // تسجيل كل شاشة في سجل المتصفح لدعم زر الرجوع على الموبايل دون الخروج من الموقع
   const goToView = useCallback(
@@ -109,7 +158,6 @@ function MueenShell() {
         return;
       }
 
-      // في حال وصل المستخدم لأول نقطة، أبقِه داخل المنصة على الصفحة الرئيسية
       setView((current) => {
         if (current !== 'landing') {
           window.history.pushState({ view: 'landing' }, '', '#landing');
@@ -123,7 +171,6 @@ function MueenShell() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // دالة رجوع صريحة للزر المرئي في الشريط العلوي
   const handleGoBack = () => {
     if (viewHistory.length > 0) {
       window.history.back();
@@ -465,6 +512,76 @@ function MueenShell() {
           onClose={() => setShowAdminModal(false)}
           showToast={showToast}
         />
+      )}
+
+      {/* نافذة تعيين كلمة المرور الجديدة بعد الضغط على رابط الاستعادة من البريد */}
+      {showPasswordResetModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 border border-slate-200 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-blue-50 text-[#1E3A8A] flex items-center justify-center shrink-0">
+                <KeyRound className="w-6 h-6 text-[#10B981]" />
+              </div>
+              <div>
+                <h3 className="font-black text-base text-[#1E3A8A]">
+                  تعيين كلمة مرور جديدة
+                </h3>
+                <p className="text-xs text-slate-500">
+                  أدخل كلمة المرور الجديدة لحسابك في منصة مُعِين
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleSaveNewPassword} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  كلمة المرور الجديدة (6 أحرف على الأقل) *
+                </label>
+                <input
+                  type="password"
+                  required
+                  dir="ltr"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-left focus:border-[#1E3A8A] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  تأكيد كلمة المرور الجديدة *
+                </label>
+                <input
+                  type="password"
+                  required
+                  dir="ltr"
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-left focus:border-[#1E3A8A] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPasswordResetModal(false)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-bold text-xs cursor-pointer"
+                >
+                  إغلاق
+                </button>
+                <button
+                  type="submit"
+                  disabled={isUpdatingPassword}
+                  className="px-5 py-2.5 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-xs cursor-pointer disabled:opacity-50"
+                >
+                  {isUpdatingPassword ? 'جاري الحفظ...' : 'حفظ كلمة المرور الجديدة'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );
