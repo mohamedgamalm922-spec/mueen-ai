@@ -4,6 +4,9 @@ import {
   BookOpen,
   CheckCircle2,
   ChevronLeft,
+  Cpu,
+  Download,
+  FileSpreadsheet,
   FileText,
   GraduationCap,
   Lock,
@@ -17,6 +20,13 @@ import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
 import { parseEducationalFile, validateExtractedText } from '../lib/fileParser';
 import { buildVariantsFromBaseQuestions, PLAN_LIMITS } from '../lib/variantBuilder';
+import {
+  downloadQuestionBankTemplateDocx,
+  downloadQuestionBankTemplateExcel,
+  ParsedQuestionBank,
+  parseTeacherQuestionBankFile,
+  selectQuestionsFromBank
+} from '../lib/questionBankParser';
 
 interface GeneratorPageProps {
   onOpenBranding: () => void;
@@ -25,7 +35,7 @@ interface GeneratorPageProps {
   showToast: (msg: string, type?: 'success' | 'error') => void;
 }
 
-const MAX_INLINE_FILE_BYTES = 12 * 1024 * 1024; // 12 ميجابايت حد أقصى للملفات المصورة
+const MAX_INLINE_FILE_BYTES = 12 * 1024 * 1024;
 
 function YoutubeIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
@@ -79,7 +89,7 @@ export function GeneratorPage({
   const [examTitle, setExamTitle] = useState('');
   const [gradeLevel, setGradeLevel] = useState('');
 
-  const [sourceMode, setSourceMode] = useState<'doc' | 'paste' | 'youtube'>('doc');
+  const [sourceMode, setSourceMode] = useState<'doc' | 'paste' | 'bank' | 'youtube'>('doc');
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [uploadedFileName, setUploadedFileName] = useState('');
   const [verifiedSummary, setVerifiedSummary] = useState('');
@@ -87,6 +97,7 @@ export function GeneratorPage({
   const [fileError, setFileError] = useState('');
   const [sourceText, setSourceText] = useState('');
   const [inlineFile, setInlineFile] = useState<{ base64: string; mimeType: string } | null>(null);
+  const [parsedBank, setParsedBank] = useState<ParsedQuestionBank | null>(null);
 
   const [aiCustomPrompt, setAiCustomPrompt] = useState('');
   const [preset, setPreset] = useState('monthly_exam');
@@ -118,6 +129,39 @@ export function GeneratorPage({
       return;
     }
     setQuestionCount(num);
+  };
+
+  const handleBankUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setFileError('');
+    setVerifiedSummary('');
+    setUploadedFileName('');
+    setParsedBank(null);
+    setIsReadingFile(true);
+
+    try {
+      const bank = await parseTeacherQuestionBankFile(file);
+      setParsedBank(bank);
+      setUploadedFileName(file.name);
+
+      if (questionCount > bank.totalCount) {
+        setQuestionCount(Math.max(1, bank.totalCount));
+      }
+
+      const msg = `تم تحليل بنك الأسئلة بنجاح: ${bank.totalCount} سؤال (${bank.mcqCount} اختياري، ${bank.tfCount} صح وخطأ، ${bank.essayCount} مقالي).`;
+      setVerifiedSummary(msg);
+      showToast(msg);
+    } catch (err: any) {
+      const msg = err?.message || 'تعذر قراءة ملف بنك الأسئلة.';
+      setFileError(msg);
+      setParsedBank(null);
+      showToast(msg, 'error');
+      e.target.value = '';
+    } finally {
+      setIsReadingFile(false);
+    }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -213,6 +257,15 @@ export function GeneratorPage({
   };
 
   const hasValidSource = () => {
+    if (sourceMode === 'bank') {
+      if (!parsedBank || parsedBank.totalCount === 0) {
+        return {
+          valid: false as const,
+          reason: 'يرجى رفع ملف بنك الأسئلة (Word أو Excel) أولاً.'
+        };
+      }
+      return { valid: true as const };
+    }
     if (sourceMode === 'youtube') {
       if (plan === 'free') {
         return {
@@ -278,8 +331,43 @@ export function GeneratorPage({
     setIsGenerating(true);
     try {
       const effectiveCount = plan === 'free' ? Math.min(15, questionCount) : questionCount;
-      const trimmedAiPrompt = plan !== 'free' ? aiCustomPrompt.trim() : '';
       const cleanGrade = gradeLevel.trim();
+      const effectiveVariantsCount = plan === 'free' ? 1 : variantsCount;
+
+      // وضع بنك أسئلة المعلم (خوارزمي 100% بدون AI أو إنترنت)
+      if (sourceMode === 'bank' && parsedBank) {
+        const selectedQuestions = selectQuestionsFromBank(
+          parsedBank,
+          effectiveCount,
+          preset,
+          customConfig
+        );
+
+        const variants = buildVariantsFromBaseQuestions(
+          selectedQuestions,
+          effectiveVariantsCount
+        );
+
+        const savedExam = await saveNewExam({
+          title: examTitle.trim(),
+          gradeLevel: cleanGrade,
+          presetUsed: preset,
+          variants
+        });
+
+        if (savedExam) {
+          showToast(
+            `تم سحب وتنسيق ${
+              selectedQuestions.objectiveQuestions.length + selectedQuestions.essayQuestions.length
+            } سؤال من بنك أسئلتك بنجاح!`
+          );
+          onExamGenerated(savedExam.id);
+        }
+        return;
+      }
+
+      // أوضاع الذكاء الاصطناعي (ملف / نص / يوتيوب)
+      const trimmedAiPrompt = plan !== 'free' ? aiCustomPrompt.trim() : '';
 
       const distributionNote =
         preset === 'quick_quiz'
@@ -342,7 +430,7 @@ ${sourceBlock}
       const { data, error } = await supabase.functions.invoke('generate-exam', {
         body: {
           prompt: structuredPrompt,
-          model: 'gemini-3-flash-preview',
+          model: 'gemini-3.5-flash-lite',
           ...(sourceMode === 'youtube' ? { youtubeUrl: youtubeUrl.trim() } : {}),
           ...(inlineFile && sourceMode === 'doc'
             ? {
@@ -368,7 +456,6 @@ ${sourceBlock}
       }
 
       const parsedQuestions = JSON.parse(jsonMatch[0]);
-      const effectiveVariantsCount = plan === 'free' ? 1 : variantsCount;
       const variants = buildVariantsFromBaseQuestions(parsedQuestions, effectiveVariantsCount);
 
       const savedExam = await saveNewExam({
@@ -383,9 +470,13 @@ ${sourceBlock}
         onExamGenerated(savedExam.id);
       }
     } catch (err: any) {
-      const msg = err?.message || 'حدث خطأ أثناء توليد الأسئلة.';
-      setGenErrorDetail(msg);
-      showToast(msg, 'error');
+      const rawMsg = String(err?.message || '');
+      const isArabicMsg = /[\u0600-\u06FF]/.test(rawMsg) && !/[A-Za-z]{8,}/.test(rawMsg);
+      const cleanMsg = isArabicMsg
+        ? rawMsg
+        : 'خوادم الذكاء الاصطناعي تشهد ضغطاً مؤقتاً حالياً. يرجى المحاولة مرة أخرى بعد قليل.';
+      setGenErrorDetail(cleanMsg);
+      showToast(cleanMsg, 'error');
     } finally {
       setIsGenerating(false);
     }
@@ -458,7 +549,7 @@ ${sourceBlock}
               <span>مولّد الامتحانات الذكي</span>
             </h1>
             <p className="text-xs sm:text-sm text-blue-200 mt-1">
-              ارفع ملف PDF أو Word أو صورة، أو الصق نص الدرس أو رابط فيديو يوتيوب لتوليد الأسئلة بدقة
+              ارفع ملف PDF أو Word أو صورة، أو اسحب من بنك أسئلتك الخاصة فوراً بدون إنترنت أو AI
             </p>
 
             <div className="grid grid-cols-3 gap-2.5 mt-5">
@@ -521,12 +612,13 @@ ${sourceBlock}
                   </div>
                 </div>
 
-                {/* تبويبات اختيار مصدر الدرس (ملف / نص / رابط يوتيوب للباقات Pro) */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-slate-100 p-1.5 rounded-xl">
+                {/* تبويبات اختيار مصدر الامتحان (4 أوضاع شاملة) */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-100 p-1.5 rounded-xl">
                   {[
-                    { id: 'doc' as const, label: 'ملف PDF أو Word أو صورة', icon: FileText, proOnly: false },
-                    { id: 'paste' as const, label: 'لصق نص الدرس', icon: BookOpen, proOnly: false },
-                    { id: 'youtube' as const, label: 'رابط فيديو يوتيوب', icon: YoutubeIcon, proOnly: true }
+                    { id: 'doc' as const, label: 'ملف PDF أو صورة', icon: FileText, proOnly: false, offlineBadge: false },
+                    { id: 'paste' as const, label: 'لصق نص الدرس', icon: BookOpen, proOnly: false, offlineBadge: false },
+                    { id: 'bank' as const, label: 'من بنك أسئلتي', icon: FileSpreadsheet, proOnly: false, offlineBadge: true },
+                    { id: 'youtube' as const, label: 'فيديو يوتيوب', icon: YoutubeIcon, proOnly: true, offlineBadge: false }
                   ].map((m) => {
                     const Icon = m.icon;
                     const isLocked = m.proOnly && plan === 'free';
@@ -557,10 +649,19 @@ ${sourceBlock}
                       >
                         <Icon
                           className={`w-4 h-4 shrink-0 ${
-                            m.id === 'youtube' ? 'text-rose-600' : ''
+                            m.id === 'youtube'
+                              ? 'text-rose-600'
+                              : m.id === 'bank'
+                              ? 'text-emerald-600'
+                              : ''
                           }`}
                         />
                         <span>{m.label}</span>
+                        {m.offlineBadge && (
+                          <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900">
+                            بدون AI
+                          </span>
+                        )}
                         {isLocked && (
                           <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">
                             <Lock className="w-2.5 h-2.5" />
@@ -641,6 +742,79 @@ ${sourceBlock}
                   </div>
                 )}
 
+                {sourceMode === 'bank' && (
+                  <div className="space-y-3 bg-emerald-50/40 border-2 border-emerald-200 rounded-2xl p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-black text-emerald-950">
+                        <Cpu className="w-4 h-4 text-[#10B981]" />
+                        <span>التوليد الخوارزمي الفوري من بنك أسئلة المعلم (Word / Excel)</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={downloadQuestionBankTemplateExcel}
+                          className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-900 hover:bg-emerald-50 cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>نموذج Excel</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={downloadQuestionBankTemplateDocx}
+                          className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-1.5 rounded-lg bg-white border border-blue-300 text-[#1E3A8A] hover:bg-blue-50 cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>نموذج Word</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <label className="flex flex-col items-center justify-center border-2 border-dashed border-emerald-400 hover:border-[#1E3A8A] rounded-2xl p-6 bg-white cursor-pointer text-center space-y-2 transition-colors">
+                      <FileSpreadsheet className="w-9 h-9 text-[#10B981]" />
+                      <div className="text-sm font-extrabold text-slate-800">
+                        {isReadingFile
+                          ? 'جاري تحليل وتصنيف الأسئلة من ملفك...'
+                          : uploadedFileName && parsedBank
+                          ? `تم تحميل بنك الأسئلة: ${uploadedFileName} (${parsedBank.totalCount} سؤال)`
+                          : 'اضغط لرفع ملف بنك الأسئلة الخاص بك (.xlsx أو .docx)'}
+                      </div>
+                      <p className="text-xs text-slate-500 max-w-md leading-relaxed">
+                        تقوم الخوارزمية بسحب العدد المطلوب وتوزيع الدرجات وتوليد حتى ٣ نماذج (أ، ب، ج) بصيغة Word جاهزة للطباعة فوراً بدون AI أو إنترنت.
+                      </p>
+                      <input
+                        type="file"
+                        accept=".xlsx,.xls,.csv,.docx,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        onChange={handleBankUpload}
+                        className="hidden"
+                      />
+                    </label>
+
+                    {parsedBank && !fileError && (
+                      <div className="grid grid-cols-3 gap-2 text-center">
+                        <div className="bg-white border border-emerald-200 rounded-xl p-2.5">
+                          <div className="text-xs text-slate-500 font-bold">اختيار من متعدد</div>
+                          <div className="text-base font-black text-[#1E3A8A]">{parsedBank.mcqCount}</div>
+                        </div>
+                        <div className="bg-white border border-emerald-200 rounded-xl p-2.5">
+                          <div className="text-xs text-slate-500 font-bold">صح وخطأ</div>
+                          <div className="text-base font-black text-emerald-700">{parsedBank.tfCount}</div>
+                        </div>
+                        <div className="bg-white border border-emerald-200 rounded-xl p-2.5">
+                          <div className="text-xs text-slate-500 font-bold">أسئلة مقالية</div>
+                          <div className="text-base font-black text-amber-700">{parsedBank.essayCount}</div>
+                        </div>
+                      </div>
+                    )}
+
+                    {fileError && (
+                      <div className="flex items-start gap-2 bg-rose-50 border-2 border-rose-500 text-rose-900 rounded-xl p-3 text-xs font-extrabold leading-relaxed">
+                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <span>{fileError}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {sourceMode === 'youtube' && (
                   <div className="bg-rose-50/40 border-2 border-rose-200 rounded-2xl p-5 space-y-3">
                     <div className="flex items-center justify-between gap-2">
@@ -668,66 +842,77 @@ ${sourceBlock}
                   </div>
                 )}
 
-                <div
-                  className={`rounded-2xl p-4 border-2 space-y-2.5 ${
-                    plan === 'free'
-                      ? 'bg-slate-50 border-slate-200'
-                      : 'bg-blue-50/40 border-[#1E3A8A]/30'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="flex items-center gap-1.5 text-xs font-black text-[#1E3A8A]">
-                      <MessageSquarePlus className="w-4 h-4 text-[#10B981]" />
-                      <span>توجيهات مخصصة للذكاء الاصطناعي (اختياري)</span>
-                    </label>
+                {sourceMode !== 'bank' && (
+                  <div
+                    className={`rounded-2xl p-4 border-2 space-y-2.5 ${
+                      plan === 'free'
+                        ? 'bg-slate-50 border-slate-200'
+                        : 'bg-blue-50/40 border-[#1E3A8A]/30'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-1.5 text-xs font-black text-[#1E3A8A]">
+                        <MessageSquarePlus className="w-4 h-4 text-[#10B981]" />
+                        <span>توجيهات مخصصة للذكاء الاصطناعي (اختياري)</span>
+                      </label>
+                      {plan === 'free' ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpgradeRequest(
+                              'ميزة توجيه الذكاء الاصطناعي متاحة في الباقة الشهرية وباقة الترم.'
+                            )
+                          }
+                          className="inline-flex items-center gap-1 text-[10px] font-black px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 hover:bg-amber-200 cursor-pointer"
+                        >
+                          <Lock className="w-3 h-3" />
+                          <span>ميزة Pro — اضغط للترقية</span>
+                        </button>
+                      ) : (
+                        <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
+                          مفعّل لباقتك
+                        </span>
+                      )}
+                    </div>
+
                     {plan === 'free' ? (
-                      <button
-                        type="button"
+                      <div
                         onClick={() =>
                           onUpgradeRequest(
                             'ميزة توجيه الذكاء الاصطناعي متاحة في الباقة الشهرية وباقة الترم.'
                           )
                         }
-                        className="inline-flex items-center gap-1 text-[10px] font-black px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 hover:bg-amber-200 cursor-pointer"
+                        className="p-3 rounded-xl bg-white border border-dashed border-slate-300 text-xs text-slate-500 cursor-pointer hover:border-[#1E3A8A] transition-colors"
                       >
-                        <Lock className="w-3 h-3" />
-                        <span>ميزة Pro — اضغط للترقية</span>
-                      </button>
+                        🔒 في الباقة الشهرية وباقة الترم يمكنك مخاطبة الـ AI هنا لطلب التركيز على درس
+                        معين أو تحديد مستوى صعوبة الأسئلة.
+                      </div>
                     ) : (
-                      <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
-                        مفعّل لباقتك
-                      </span>
+                      <textarea
+                        rows={3}
+                        value={aiCustomPrompt}
+                        onChange={(e) => setAiCustomPrompt(e.target.value)}
+                        placeholder="اكتب توجيهك للـ AI هنا... مثال: ركّز على أسئلة الفهم والتطبيق في الجزء الثاني..."
+                        className="w-full p-3 rounded-xl border border-slate-300 text-xs sm:text-sm leading-relaxed focus:border-[#1E3A8A] focus:outline-none"
+                      />
                     )}
                   </div>
-
-                  {plan === 'free' ? (
-                    <div
-                      onClick={() =>
-                        onUpgradeRequest(
-                          'ميزة توجيه الذكاء الاصطناعي متاحة في الباقة الشهرية وباقة الترم.'
-                        )
-                      }
-                      className="p-3 rounded-xl bg-white border border-dashed border-slate-300 text-xs text-slate-500 cursor-pointer hover:border-[#1E3A8A] transition-colors"
-                    >
-                      🔒 في الباقة الشهرية وباقة الترم يمكنك مخاطبة الـ AI هنا لطلب التركيز على درس
-                      معين أو تحديد مستوى صعوبة الأسئلة.
-                    </div>
-                  ) : (
-                    <textarea
-                      rows={3}
-                      value={aiCustomPrompt}
-                      onChange={(e) => setAiCustomPrompt(e.target.value)}
-                      placeholder="اكتب توجيهك للـ AI هنا... مثال: ركّز على أسئلة الفهم والتطبيق في الجزء الثاني..."
-                      className="w-full p-3 rounded-xl border border-slate-300 text-xs sm:text-sm leading-relaxed focus:border-[#1E3A8A] focus:outline-none"
-                    />
-                  )}
-                </div>
+                )}
 
                 <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-emerald-900">
                   <ShieldCheck className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
                   <span>
-                    <strong>ضمان الالتزام بالمصدر:</strong> لن يتم توليد أي سؤال من خارج المحتوى
-                    المرفوع، مع إرفاق رقم الصفحة أو الدقيقة بجانب كل سؤال.
+                    {sourceMode === 'bank' ? (
+                      <>
+                        <strong>وضع البنك الخوارزمي:</strong> يتم اختيار الأسئلة وتوزيع درجاتها
+                        وترتيب نماذج منع الغش محلياً داخل متصفحك بنسبة التزام 100% بأسئلتك دون تعديل حرف واحد.
+                      </>
+                    ) : (
+                      <>
+                        <strong>ضمان الالتزام بالمصدر:</strong> لن يتم توليد أي سؤال من خارج المحتوى
+                        المرفوع، مع إرفاق رقم الصفحة أو الدقيقة بجانب كل سؤال.
+                      </>
+                    )}
                   </span>
                 </div>
 
@@ -748,13 +933,21 @@ ${sourceBlock}
                 <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <label className="text-xs font-extrabold text-[#1E3A8A]">
-                      عدد أسئلة الامتحان (من 5 إلى {limits.maxQuestions}):
+                      عدد أسئلة الامتحان (من 5 إلى{' '}
+                      {sourceMode === 'bank' && parsedBank
+                        ? Math.min(limits.maxQuestions, parsedBank.totalCount)
+                        : limits.maxQuestions}
+                      ):
                     </label>
                     <div className="flex items-center gap-1.5">
                       <input
                         type="number"
-                        min={5}
-                        max={limits.maxQuestions}
+                        min={1}
+                        max={
+                          sourceMode === 'bank' && parsedBank
+                            ? Math.min(limits.maxQuestions, parsedBank.totalCount)
+                            : limits.maxQuestions
+                        }
                         value={questionCount}
                         onChange={(e) => handleSelectQuestionCount(e.target.value)}
                         className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-300 text-center font-mono font-black text-xs text-[#1E3A8A] focus:border-[#1E3A8A] focus:outline-none"
@@ -981,7 +1174,9 @@ ${sourceBlock}
                   </p>
                   <p>
                     - <strong>المصدر:</strong>{' '}
-                    {sourceMode === 'youtube'
+                    {sourceMode === 'bank'
+                      ? `بنك أسئلة المعلم (${uploadedFileName}) — خوارزمي بدون AI`
+                      : sourceMode === 'youtube'
                       ? 'فيديو شرح يوتيوب'
                       : uploadedFileName || 'نص درس مكتوب'}
                   </p>
@@ -995,7 +1190,7 @@ ${sourceBlock}
                   <div className="bg-rose-50 border border-rose-300 rounded-xl p-3.5 text-xs text-rose-900 space-y-1">
                     <div className="font-black flex items-center gap-1.5 text-rose-700">
                       <AlertCircle className="w-4 h-4 shrink-0" />
-                      <span>تفاصيل خطأ التوليد:</span>
+                      <span>تنبيه:</span>
                     </div>
                     <p className="font-semibold leading-relaxed" dir="auto">
                       {genErrorDetail}
@@ -1020,12 +1215,16 @@ ${sourceBlock}
                     {isGenerating ? (
                       <>
                         <RefreshCw className="w-5 h-5 animate-spin" />
-                        <span>جاري توليد الأسئلة وتنسيق الورقة...</span>
+                        <span>جاري تجهيز وتنسيق النماذج...</span>
                       </>
                     ) : (
                       <>
                         <Sparkles className="w-5 h-5" />
-                        <span>توليد الامتحان والانتقال للطباعة</span>
+                        <span>
+                          {sourceMode === 'bank'
+                            ? 'سحب الأسئلة وتجهيز النماذج للطباعة'
+                            : 'توليد الامتحان والانتقال للطباعة'}
+                        </span>
                       </>
                     )}
                   </button>
