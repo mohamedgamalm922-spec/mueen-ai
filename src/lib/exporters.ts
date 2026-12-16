@@ -494,3 +494,107 @@ export function exportSubmissionsToExcel(exam: Exam, submissions: Submission[]):
   XLSX.utils.book_append_sheet(wb, ws, 'كشف الدرجات');
   XLSX.writeFile(wb, `درجات_${exam.title.replace(/\s+/g, '_')}.xlsx`);
 }
+export interface ImportedStudentRecord {
+  name: string;
+  parentPhone: string;
+}
+
+function normalizeImportedPhone(raw: unknown): string {
+  const str = String(raw ?? '')
+    .trim()
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+
+  const digits = str.replace(/\D/g, '');
+  if (!digits) return '';
+  // Excel يحذف الصفر الأول من أرقام الموبايل المصرية أحياناً (1012345678 -> 01012345678)
+  if (digits.startsWith('1') && digits.length === 10) return `0${digits}`;
+  if (digits.startsWith('201') && digits.length === 12) return `0${digits.slice(2)}`;
+  if (digits.startsWith('00201') && digits.length === 14) return `0${digits.slice(4)}`;
+  return digits;
+}
+
+export async function parseStudentsFromExcel(file: File): Promise<ImportedStudentRecord[]> {
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: 'array' });
+  const firstSheetName = workbook.SheetNames[0];
+  if (!firstSheetName) return [];
+
+  const worksheet = workbook.Sheets[firstSheetName];
+  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
+    defval: ''
+  });
+
+  const seenNames = new Set<string>();
+  const students: ImportedStudentRecord[] = [];
+
+  for (const row of rawRows) {
+    const entries = Object.entries(row);
+    let foundName = '';
+    let foundPhone = '';
+
+    for (const [key, val] of entries) {
+      const k = key.trim().toLowerCase();
+      const v = String(val ?? '').trim();
+      if (!v) continue;
+
+      if (
+        !foundName &&
+        (k.includes('اسم') || k.includes('طالب') || k.includes('name') || k.includes('student'))
+      ) {
+        foundName = v;
+      } else if (
+        !foundPhone &&
+        (k.includes('هاتف') ||
+          k.includes('رقم') ||
+          k.includes('ولي') ||
+          k.includes('واتس') ||
+          k.includes('موبايل') ||
+          k.includes('تليفون') ||
+          k.includes('phone') ||
+          k.includes('mobile') ||
+          k.includes('whatsapp'))
+      ) {
+        foundPhone = normalizeImportedPhone(v);
+      }
+    }
+
+    // في حال كان الشيت بدون عناوين أعمدة واضحة، نأخذ أول عمود نصي كاسم وأول عمود أرقام كهاتف
+    if (!foundName) {
+      const values = Object.values(row)
+        .map((v) => String(v ?? '').trim())
+        .filter(Boolean);
+      const textVal = values.find((v) => /[\u0600-\u06FFa-zA-Z]{2,}/.test(v));
+      const phoneVal = values.find((v) => normalizeImportedPhone(v).length >= 10);
+      if (textVal) foundName = textVal;
+      if (!foundPhone && phoneVal) foundPhone = normalizeImportedPhone(phoneVal);
+    }
+
+    if (foundName && !seenNames.has(foundName)) {
+      seenNames.add(foundName);
+      students.push({
+        name: foundName,
+        parentPhone: foundPhone
+      });
+    }
+  }
+
+  return students;
+}
+
+export function downloadStudentsTemplateExcel(): void {
+  const sampleRows = [
+    { 'اسم الطالب': 'أحمد محمد محمود', 'رقم ولي الأمر': '01012345678' },
+    { 'اسم الطالب': 'سارة إبراهيم علي', 'رقم ولي الأمر': '01123456789' },
+    { 'اسم الطالب': 'يوسف خالد حسن', 'رقم ولي الأمر': '01234567890' }
+  ];
+
+  const ws = XLSX.utils.json_to_sheet(sampleRows);
+  ws['!cols'] = [{ wch: 30 }, { wch: 20 }];
+
+  const wb = XLSX.utils.book_new();
+  if (!wb.Workbook) wb.Workbook = {};
+  wb.Workbook.Views = [{ RTL: true }];
+  XLSX.utils.book_append_sheet(wb, ws, 'قائمة الطلاب');
+  XLSX.writeFile(wb, 'نموذج_قائمة_الطلاب.xlsx');
+}
