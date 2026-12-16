@@ -16,6 +16,12 @@ import {
 import * as XLSX from 'xlsx';
 import { Exam, ExamVariant, Submission, TeacherProfile } from '../types';
 
+export interface ImportedStudentRecord {
+  name: string;
+  parentPhone: string;
+}
+export const ImportedStudentRecord = {} as ImportedStudentRecord;
+
 function sanitizeXmlText(val: unknown): string {
   return String(val ?? '')
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
@@ -33,7 +39,7 @@ function parseDataUrlImage(
     let type: 'png' | 'jpg' | null = null;
     if (header.includes('image/png')) type = 'png';
     else if (header.includes('image/jpeg') || header.includes('image/jpg')) type = 'jpg';
-    else return null; // تجاهل صيغ SVG أو WebP غير المدعومة مباشرة في Word
+    else return null;
 
     const binary = atob(base64);
     const bytes = new Uint8Array(binary.length);
@@ -84,7 +90,6 @@ export async function exportExamToDocx(
     (variant as any).modelLetter || variant.variantLetter || 'أ'
   );
 
-  // تحديد عناوين الأقسام ديناميكياً بناءً على أنواع الأسئلة الموجودة في النموذج
   const objectiveList = Array.isArray(variant.objectiveQuestions) ? variant.objectiveQuestions : [];
   const essayList = Array.isArray(variant.essayQuestions) ? variant.essayQuestions : [];
   const hasObjective = objectiveList.length > 0;
@@ -494,10 +499,6 @@ export function exportSubmissionsToExcel(exam: Exam, submissions: Submission[]):
   XLSX.utils.book_append_sheet(wb, ws, 'كشف الدرجات');
   XLSX.writeFile(wb, `درجات_${exam.title.replace(/\s+/g, '_')}.xlsx`);
 }
-export interface ImportedStudentRecord {
-  name: string;
-  parentPhone: string;
-}
 
 function normalizeImportedPhone(raw: unknown): string {
   const str = String(raw ?? '')
@@ -507,7 +508,6 @@ function normalizeImportedPhone(raw: unknown): string {
 
   const digits = str.replace(/\D/g, '');
   if (!digits) return '';
-  // Excel يحذف الصفر الأول من أرقام الموبايل المصرية أحياناً (1012345678 -> 01012345678)
   if (digits.startsWith('1') && digits.length === 10) return `0${digits}`;
   if (digits.startsWith('201') && digits.length === 12) return `0${digits.slice(2)}`;
   if (digits.startsWith('00201') && digits.length === 14) return `0${digits.slice(4)}`;
@@ -559,7 +559,6 @@ export async function parseStudentsFromExcel(file: File): Promise<ImportedStuden
       }
     }
 
-    // في حال كان الشيت بدون عناوين أعمدة واضحة، نأخذ أول عمود نصي كاسم وأول عمود أرقام كهاتف
     if (!foundName) {
       const values = Object.values(row)
         .map((v) => String(v ?? '').trim())
