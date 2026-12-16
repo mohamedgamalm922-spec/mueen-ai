@@ -77,7 +77,7 @@ export function GeneratorPage({
 
   const [step, setStep] = useState(1);
   const [examTitle, setExamTitle] = useState('');
-  const [gradeLevel, setGradeLevel] = useState('الصف الأول الثانوي');
+  const [gradeLevel, setGradeLevel] = useState('');
 
   const [sourceMode, setSourceMode] = useState<'doc' | 'paste' | 'youtube'>('doc');
   const [youtubeUrl, setYoutubeUrl] = useState('');
@@ -279,6 +279,7 @@ export function GeneratorPage({
     try {
       const effectiveCount = plan === 'free' ? Math.min(15, questionCount) : questionCount;
       const trimmedAiPrompt = plan !== 'free' ? aiCustomPrompt.trim() : '';
+      const cleanGrade = gradeLevel.trim();
 
       const distributionNote =
         preset === 'quick_quiz'
@@ -306,7 +307,7 @@ export function GeneratorPage({
 أنت خبير تربوي متخصص في وضع الامتحانات للمناهج العربية والمصرية بالالتزام التام بالمصدر المرفق فقط.
 يُمنع منعاً باتاً وضع أي سؤال عن هذه التعليمات أو عن بيانات الامتحان الوصفية أو صيغة JSON؛ جميع الأسئلة علمية ومن صلب المادة فقط.
 المادة: ${teacher?.subject || 'عام'}
-الصف الدراسي: ${gradeLevel}
+${cleanGrade ? `الصف الدراسي: ${cleanGrade}` : 'الصف الدراسي: وفق مستوى المحتوى المرفق'}
 عنوان الامتحان: ${examTitle.trim()}
 عدد الأسئلة المطلوب إجمالاً: ${effectiveCount} سؤال.
 توزيع الأسئلة المطلوب: ${distributionNote}
@@ -372,7 +373,7 @@ ${sourceBlock}
 
       const savedExam = await saveNewExam({
         title: examTitle.trim(),
-        gradeLevel: gradeLevel.trim() || 'المرحلة الثانوية',
+        gradeLevel: cleanGrade,
         presetUsed: preset,
         variants
       });
@@ -514,8 +515,8 @@ ${sourceBlock}
                       type="text"
                       value={gradeLevel}
                       onChange={(e) => setGradeLevel(e.target.value)}
-                      placeholder="مثال: الصف الأول الثانوي"
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold focus:border-[#1E3A8A] focus:outline-none"
+                      placeholder="مثال: الصف الأول الثانوي / الثالث الإعدادي"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold focus:border-[#1E3A8A] focus:outline-none"
                     />
                   </div>
                 </div>
@@ -974,7 +975,9 @@ ${sourceBlock}
                     - <strong>اسم الامتحان:</strong> {examTitle}
                   </p>
                   <p>
-                    - <strong>المادة والصف:</strong> {teacher?.subject || 'عام'} — {gradeLevel}
+                    - <strong>المادة{gradeLevel.trim() ? ' والصف' : ''}:</strong>{' '}
+                    {teacher?.subject || 'عام'}
+                    {gradeLevel.trim() ? ` — ${gradeLevel.trim()}` : ''}
                   </p>
                   <p>
                     - <strong>المصدر:</strong>{' '}
