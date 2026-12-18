@@ -23,7 +23,7 @@ import { buildVariantsFromBaseQuestions, PLAN_LIMITS } from '../lib/variantBuild
 import {
   downloadQuestionBankTemplateDocx,
   downloadQuestionBankTemplateExcel,
-  ParsedQuestionBank,
+  type ParsedQuestionBank,
   parseTeacherQuestionBankFile,
   selectQuestionsFromBank
 } from '../lib/questionBankParser';

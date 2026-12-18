@@ -32,6 +32,7 @@ export interface ParsedQuestionBank {
   tfCount: number;
   essayCount: number;
 }
+export const ParsedQuestionBank = {} as ParsedQuestionBank;
 
 function shuffleArray<T>(items: T[]): T[] {
   const arr = [...items];
