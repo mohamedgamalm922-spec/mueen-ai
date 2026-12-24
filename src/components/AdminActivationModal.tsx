@@ -8,10 +8,12 @@ interface AdminModalProps {
   showToast: (msg: string, type?: 'success' | 'error') => void;
 }
 
+type AdminPlanKey = 'teacher' | 'small_center' | 'large_center';
+
 export function AdminActivationModal({ onClose, showToast }: AdminModalProps) {
   const { teacher, refreshCloudData } = useAuth();
   const [targetEmail, setTargetEmail] = useState('');
-  const [targetPlan, setTargetPlan] = useState<'monthly' | 'term'>('monthly');
+  const [targetPlan, setTargetPlan] = useState<AdminPlanKey>('teacher');
   const [isLoading, setIsLoading] = useState(false);
 
   const handleActivate = async (e: React.FormEvent) => {
@@ -55,7 +57,7 @@ export function AdminActivationModal({ onClose, showToast }: AdminModalProps) {
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-5 h-5 text-[#10B981]" />
-            <h3 className="font-black text-base text-[#1E3A8A]">تفعيل اشتراك معلم (من الموبايل)</h3>
+            <h3 className="font-black text-base text-[#1E3A8A]">تفعيل اشتراك معلم / سنتر</h3>
           </div>
           <button
             type="button"
@@ -68,7 +70,7 @@ export function AdminActivationModal({ onClose, showToast }: AdminModalProps) {
 
         <div>
           <label className="block text-xs font-bold text-slate-700 mb-1.5">
-            البريد الإلكتروني للمعلم:
+            البريد الإلكتروني للمعلم أو مدير السنتر:
           </label>
           <input
             type="email"
@@ -81,28 +83,44 @@ export function AdminActivationModal({ onClose, showToast }: AdminModalProps) {
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-1 gap-2">
           <button
             type="button"
-            onClick={() => setTargetPlan('monthly')}
-            className={`py-2.5 px-2 rounded-xl text-xs font-black border-2 transition-all cursor-pointer ${
-              targetPlan === 'monthly'
+            onClick={() => setTargetPlan('teacher')}
+            className={`py-2.5 px-3 rounded-xl text-xs font-black border-2 flex items-center justify-between transition-all cursor-pointer ${
+              targetPlan === 'teacher'
                 ? 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A]'
                 : 'border-slate-200 text-slate-600'
             }`}
           >
-            الباقة الشهرية (35 امتحان)
+            <span>باقة الأستاذ (فردي) — 30 امتحان / 150 طالب</span>
+            <span>250 ج</span>
           </button>
+
           <button
             type="button"
-            onClick={() => setTargetPlan('term')}
-            className={`py-2.5 px-2 rounded-xl text-xs font-black border-2 transition-all cursor-pointer ${
-              targetPlan === 'term'
+            onClick={() => setTargetPlan('small_center')}
+            className={`py-2.5 px-3 rounded-xl text-xs font-black border-2 flex items-center justify-between transition-all cursor-pointer ${
+              targetPlan === 'small_center'
+                ? 'border-[#1E3A8A] bg-blue-50 text-[#1E3A8A]'
+                : 'border-slate-200 text-slate-600'
+            }`}
+          >
+            <span>باقة السنتر الصغير — 120 امتحان / 600 طالب</span>
+            <span>800 ج</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTargetPlan('large_center')}
+            className={`py-2.5 px-3 rounded-xl text-xs font-black border-2 flex items-center justify-between transition-all cursor-pointer ${
+              targetPlan === 'large_center'
                 ? 'border-[#10B981] bg-emerald-50 text-emerald-900'
                 : 'border-slate-200 text-slate-600'
             }`}
           >
-            باقة الترم (150 امتحان)
+            <span>باقة السنتر الكبير — 350 امتحان / 2,000 طالب</span>
+            <span>2,000 ج</span>
           </button>
         </div>
 

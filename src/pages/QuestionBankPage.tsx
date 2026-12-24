@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookMarked,
   Plus,
@@ -11,7 +11,11 @@ import {
   X,
   KeyRound,
   AlertCircle,
+  Upload,
+  FileText,
 } from 'lucide-react';
+import JSZip from 'jszip';
+import * as pdfjsLib from 'pdfjs-dist';
 import type {
   Center,
   QuestionBankItem,
@@ -35,6 +39,13 @@ type VariantLetter = 'أ' | 'ب' | 'ج';
 interface ShuffledQuestion extends QuestionBankItem {
   displayOptions?: string[];
   displayAnswerIndex?: number;
+}
+
+interface ParsedDraftQuestion {
+  q_type: BankQuestionType;
+  question_text: string;
+  options: string[];
+  correct_answer: string;
 }
 
 function shuffleArray<T>(arr: T[]): T[] {
@@ -64,6 +75,101 @@ function buildExamVariant(items: QuestionBankItem[]): ShuffledQuestion[] {
   });
 }
 
+async function extractTextFromDocx(file: File): Promise<string> {
+  const zip = await JSZip.loadAsync(await file.arrayBuffer());
+  const xml = await zip.file('word/document.xml')?.async('string');
+  if (!xml) throw new Error('لم يتم العثور على نص داخل ملف Word.');
+  return xml
+    .replace(/<\/w:p>/g, '\n')
+    .replace(/<w:br\/>/g, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+async function extractTextFromPdf(file: File): Promise<string> {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.js`;
+  const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+  let fullText = '';
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    const strings = content.items
+      .map((item: any) => ('str' in item ? item.str : ''))
+      .join(' ');
+    fullText += strings + '\n';
+  }
+  return fullText;
+}
+
+function parseRawTextToQuestions(rawText: string): ParsedDraftQuestion[] {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const results: ParsedDraftQuestion[] = [];
+  let current: ParsedDraftQuestion | null = null;
+
+  const pushCurrent = () => {
+    if (!current || !current.question_text.trim()) return;
+    if (current.options.length >= 2) {
+      current.q_type = 'mcq';
+      if (!current.correct_answer) current.correct_answer = current.options[0];
+    } else if (/صح\s*[\/\\أو]\s*خطأ|صواب\s*[\/\\أو]\s*خطأ/.test(current.question_text)) {
+      current.q_type = 'tf';
+      if (!current.correct_answer) current.correct_answer = 'صح';
+    } else {
+      current.q_type = 'essay';
+    }
+    results.push(current);
+  };
+
+  for (const line of lines) {
+    // سطر إجابة نموذجية
+    const ansMatch = line.match(/^(?:الإجابة|الاجابة|Answer)\s*[:：\-]?\s*(.+)$/i);
+    if (ansMatch && current) {
+      current.correct_answer = ansMatch[1].trim();
+      continue;
+    }
+
+    // سطر اختيار من متعدد (أ) ... أو A) ...
+    const optMatch = line.match(/^(?:[أابجدهـ]|A|B|C|D)\s*[\)\-\.\:]\s*(.+)$/i);
+    if (optMatch && current) {
+      current.options.push(optMatch[1].trim());
+      continue;
+    }
+
+    // بداية سؤال مرقّم (1- أو ١. أو س1:)
+    const qMatch = line.match(/^(?:س\s*\d+|\d+|[٠-٩]+)\s*[\-\.\)\:]\s*(.+)$/);
+    if (qMatch) {
+      pushCurrent();
+      current = {
+        q_type: 'essay',
+        question_text: qMatch[1].trim(),
+        options: [],
+        correct_answer: '',
+      };
+      continue;
+    }
+
+    // إذا كان هناك سؤال حالي وأتى سطر إضافي
+    if (current && current.options.length === 0) {
+      current.question_text += ' ' + line;
+    } else if (!current && line.length > 10) {
+      current = {
+        q_type: 'essay',
+        question_text: line,
+        options: [],
+        correct_answer: '',
+      };
+    }
+  }
+  pushCurrent();
+  return results;
+}
+
 const OPTION_LABELS = ['أ', 'ب', 'ج', 'د', 'هـ'];
 
 const TYPE_LABELS: Record<BankQuestionType, string> = {
@@ -89,10 +195,18 @@ export default function QuestionBankPage({
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
 
+  // استيراد ملف Word أو PDF
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [parsingFile, setParsingFile] = useState(false);
+  const [draftQuestions, setDraftQuestions] = useState<ParsedDraftQuestion[]>([]);
+  const [draftSubject, setDraftSubject] = useState('');
+  const [draftGrade, setDraftGrade] = useState('');
+  const [draftCount, setDraftCount] = useState<number>(10);
+
   // الفلاتر
   const [searchTerm, setSearchTerm] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('');
-  const [gradeFilter, setGradeFilter] = useState('');
+  const [gradeFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState<BankQuestionType | ''>('');
   const [diffFilter, setDiffFilter] = useState<DifficultyLevel | ''>('');
 
@@ -153,12 +267,6 @@ export default function QuestionBankPage({
     return Array.from(s);
   }, [questions]);
 
-  const grades = useMemo(() => {
-    const g = new Set<string>();
-    questions.forEach((q) => q.grade_level?.trim() && g.add(q.grade_level.trim()));
-    return Array.from(g);
-  }, [questions]);
-
   const filteredQuestions = useMemo(() => {
     const needle = searchTerm.trim().toLowerCase();
     return questions.filter((q) => {
@@ -170,6 +278,104 @@ export default function QuestionBankPage({
       );
     });
   }, [questions, searchTerm]);
+
+  const handleUploadBankFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    try {
+      setParsingFile(true);
+      setError('');
+      const lower = file.name.toLowerCase();
+      let rawText = '';
+
+      if (lower.endsWith('.docx')) {
+        rawText = await extractTextFromDocx(file);
+      } else if (lower.endsWith('.pdf')) {
+        rawText = await extractTextFromPdf(file);
+      } else {
+        setError('الصيغ المدعومة حالياً هي Word (.docx) و PDF النصي.');
+        return;
+      }
+
+      const parsed = parseRawTextToQuestions(rawText);
+      if (parsed.length === 0) {
+        setError(
+          'لم نتمكن من استخراج أسئلة من الملف. تأكد أن الأسئلة مرقّمة (1- ... 2- ...) وأن الملف نصي وليس صورة.'
+        );
+        return;
+      }
+
+      setDraftQuestions(parsed);
+      setDraftCount(Math.min(parsed.length, 20));
+      showToast(`تم استخراج ${parsed.length} سؤال من الملف`);
+    } catch (err: any) {
+      setError(err?.message || 'تعذر قراءة الملف.');
+    } finally {
+      setParsingFile(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleSaveDraftToBank = async () => {
+    if (draftQuestions.length === 0) return;
+    if (!draftSubject.trim()) {
+      setError('اكتب اسم المادة أولاً لحفظ الأسئلة المستخرجة.');
+      return;
+    }
+
+    try {
+      setSaving(true);
+      setError('');
+      const toSave = draftQuestions.slice(0, Math.max(1, draftCount)).map((dq) => ({
+        center_id: centerId,
+        teacher_id: teacherId,
+        subject: draftSubject.trim(),
+        grade_level: draftGrade.trim(),
+        topic: '',
+        q_type: dq.q_type,
+        difficulty: 'medium' as DifficultyLevel,
+        question_text: dq.question_text,
+        options: dq.options,
+        correct_answer: dq.correct_answer,
+        is_shared_in_center: Boolean(centerId),
+      }));
+
+      const saved = await saveQuestionsToBank(toSave);
+      if (saved.length > 0) {
+        setQuestions((prev) => [...saved, ...prev]);
+        setDraftQuestions([]);
+        showToast(`تم حفظ ${saved.length} سؤال في بنك الأسئلة`);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'تعذر حفظ الأسئلة المستخرجة.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleGenerateFromDraft = () => {
+    const slice = draftQuestions.slice(0, Math.max(1, draftCount));
+    const pseudoItems: QuestionBankItem[] = slice.map((dq, idx) => ({
+      id: `draft_${idx}`,
+      teacher_id: teacherId,
+      subject: draftSubject || 'عام',
+      grade_level: draftGrade,
+      topic: '',
+      q_type: dq.q_type,
+      difficulty: 'medium',
+      question_text: dq.question_text,
+      options: dq.options,
+      correct_answer: dq.correct_answer,
+    }));
+
+    setVariants({
+      أ: buildExamVariant(pseudoItems),
+      ب: buildExamVariant(pseudoItems),
+      ج: buildExamVariant(pseudoItems),
+    });
+    setActiveVariant('أ');
+  };
 
   const handleAddQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -250,12 +456,12 @@ export default function QuestionBankPage({
     if (selectedIds.length === filteredQuestions.length) {
       setSelectedIds([]);
     } else {
-      setSelectedIds(filteredQuestions.map((q) => q.id));
+      setSelectedIds(filteredQuestions.map((q) => q.id as string));
     }
   };
 
   const handleGenerateVariants = () => {
-    const picked = questions.filter((q) => selectedIds.includes(q.id));
+    const picked = questions.filter((q) => selectedIds.includes(q.id as string));
     if (picked.length === 0) {
       setError('اختر سؤالاً واحداً على الأقل لتوليد النماذج.');
       return;
@@ -296,6 +502,22 @@ export default function QuestionBankPage({
           </div>
 
           <div className="flex flex-wrap gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".docx,.pdf"
+              onChange={handleUploadBankFile}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={parsingFile}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-2 border border-[#1E3A8A] text-[#1E3A8A] bg-blue-50 hover:bg-blue-100 px-3.5 py-2 rounded-lg text-sm font-bold disabled:opacity-50 cursor-pointer"
+            >
+              <Upload className="w-4 h-4" />
+              {parsingFile ? 'جاري القراءة...' : 'رفع Word / PDF'}
+            </button>
             <button
               type="button"
               onClick={handleGenerateVariants}
@@ -332,6 +554,94 @@ export default function QuestionBankPage({
         {toast && (
           <div className="fixed bottom-5 left-5 z-50 bg-slate-900 text-white text-sm font-bold px-4 py-2.5 rounded-xl shadow-lg print:hidden">
             {toast}
+          </div>
+        )}
+
+        {/* معاينة الأسئلة المستخرجة من Word / PDF */}
+        {draftQuestions.length > 0 && (
+          <div className="bg-white border-2 border-[#10B981] rounded-2xl p-4 space-y-4 print:hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-black text-sm text-[#1E3A8A]">
+                <FileText className="w-4 h-4 text-[#10B981]" />
+                تم استخراج {draftQuestions.length} سؤال من الملف
+              </div>
+              <button
+                type="button"
+                onClick={() => setDraftQuestions([])}
+                className="text-slate-400 hover:text-rose-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input
+                type="text"
+                value={draftSubject}
+                onChange={(e) => setDraftSubject(e.target.value)}
+                placeholder="اسم المادة (مثال: الجغرافيا) *"
+                className="border border-slate-300 rounded-lg px-3 py-2 text-sm focus:border-[#1E3A8A] focus:outline-none"
+              />
+              <input
+                type="text"
+                value={draftGrade}
+                onChange={(e) => setDraftGrade(e.target.value)}
+                placeholder="الصف الدراسي (اختياري)"
+                className="border border-slate-300 rounded-lg px-3 py-2 text-sm focus:border-[#1E3A8A] focus:outline-none"
+              />
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-bold text-slate-600 whitespace-nowrap">
+                  عدد الأسئلة:
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={draftQuestions.length}
+                  value={draftCount}
+                  onChange={(e) =>
+                    setDraftCount(
+                      Math.max(1, Math.min(draftQuestions.length, Number(e.target.value) || 1))
+                    )
+                  }
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:border-[#1E3A8A] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100 text-xs">
+              {draftQuestions.slice(0, draftCount).map((dq, i) => (
+                <div key={i} className="p-2.5 flex items-start gap-2">
+                  <span className="font-black text-[#1E3A8A]">{i + 1}.</span>
+                  <div className="space-y-0.5">
+                    <div className="font-semibold text-slate-900">{dq.question_text}</div>
+                    {dq.options.length > 0 && (
+                      <div className="text-slate-500">
+                        الاختيارات: {dq.options.join(' | ')}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={handleGenerateFromDraft}
+                className="inline-flex items-center gap-1.5 bg-[#10B981] hover:bg-emerald-500 text-slate-950 px-4 py-2 rounded-lg text-xs font-black cursor-pointer"
+              >
+                <Shuffle className="w-4 h-4" />
+                توليد 3 نماذج (أ، ب، ج) فوراً
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleSaveDraftToBank}
+                className="inline-flex items-center gap-1.5 bg-[#1E3A8A] hover:bg-blue-900 text-white px-4 py-2 rounded-lg text-xs font-bold disabled:opacity-50 cursor-pointer"
+              >
+                {saving ? 'جاري الحفظ...' : `حفظ ${draftCount} سؤال في البنك`}
+              </button>
+            </div>
           </div>
         )}
 
@@ -581,7 +891,7 @@ export default function QuestionBankPage({
           ) : (
             <div className="divide-y divide-slate-200">
               {filteredQuestions.map((q) => {
-                const isSelected = selectedIds.includes(q.id);
+                const isSelected = selectedIds.includes(q.id as string);
                 return (
                   <div
                     key={q.id}
@@ -591,7 +901,7 @@ export default function QuestionBankPage({
                   >
                     <button
                       type="button"
-                      onClick={() => toggleSelect(q.id)}
+                      onClick={() => toggleSelect(q.id as string)}
                       className="mt-0.5 text-[#1E3A8A] shrink-0 cursor-pointer"
                     >
                       {isSelected ? (
@@ -641,7 +951,7 @@ export default function QuestionBankPage({
 
                     <button
                       type="button"
-                      onClick={() => handleDelete(q.id)}
+                      onClick={() => handleDelete(q.id as string)}
                       className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 cursor-pointer shrink-0"
                       title="حذف السؤال"
                     >
