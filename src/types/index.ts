@@ -1,14 +1,33 @@
-export type PlanType = 'free' | 'monthly' | 'term' | 'solo' | 'center_sm' | 'center_md' | 'center_lg';
+export type PlanType =
+  | 'free'
+  | 'monthly'
+  | 'term'
+  | 'teacher'
+  | 'small_center'
+  | 'large_center'
+  | 'solo'
+  | 'center_sm'
+  | 'center_md'
+  | 'center_lg';
 export const PlanType = 'free' as PlanType;
 
 export type HeaderStyle = 'modern' | 'classic' | 'official' | 'minimal';
 export const HeaderStyle = 'modern' as HeaderStyle;
 
 export type CenterRole = 'owner' | 'teacher' | 'assistant';
+export const CenterRole = 'teacher' as CenterRole;
+
 export type AttendanceStatus = 'present' | 'absent' | 'late';
+export const AttendanceStatus = 'present' as AttendanceStatus;
+
 export type EngagementLevel = 'excellent' | 'normal' | 'weak';
+export const EngagementLevel = 'normal' as EngagementLevel;
+
 export type BankQuestionType = 'mcq' | 'tf' | 'essay';
+export const BankQuestionType = 'mcq' as BankQuestionType;
+
 export type DifficultyLevel = 'easy' | 'medium' | 'hard';
+export const DifficultyLevel = 'medium' as DifficultyLevel;
 
 export interface TeacherProfile {
   id: string;
@@ -105,6 +124,7 @@ export interface Center {
   ai_quota_used: number;
   created_at?: string;
 }
+export const Center = {} as Center;
 
 export interface CenterMember {
   id: string;
@@ -113,6 +133,7 @@ export interface CenterMember {
   role: CenterRole;
   created_at?: string;
 }
+export const CenterMember = {} as CenterMember;
 
 export interface Student {
   id: string;
@@ -125,6 +146,7 @@ export interface Student {
   group_name?: string;
   created_at?: string;
 }
+export const Student = {} as Student;
 
 export interface Session {
   id: string;
@@ -135,6 +157,7 @@ export interface Session {
   session_date: string;
   created_at?: string;
 }
+export const Session = {} as Session;
 
 export interface AttendanceLog {
   id?: string;
@@ -146,6 +169,7 @@ export interface AttendanceLog {
   behavior_note?: string;
   created_at?: string;
 }
+export const AttendanceLog = {} as AttendanceLog;
 
 export interface QuestionBankItem {
   id?: string;
@@ -162,6 +186,7 @@ export interface QuestionBankItem {
   is_shared_in_center?: boolean;
   created_at?: string;
 }
+export const QuestionBankItem = {} as QuestionBankItem;
 
 export interface ParentReportAttendanceItem {
   session_date: string;
@@ -171,6 +196,7 @@ export interface ParentReportAttendanceItem {
   engagement: EngagementLevel;
   behavior_note: string;
 }
+export const ParentReportAttendanceItem = {} as ParentReportAttendanceItem;
 
 export interface ParentReportExamItem {
   objective_score: number;
@@ -180,6 +206,7 @@ export interface ParentReportExamItem {
   weak_topics: string[];
   submitted_at: string;
 }
+export const ParentReportExamItem = {} as ParentReportExamItem;
 
 export interface ParentReportResponse {
   ok: boolean;
@@ -193,3 +220,4 @@ export interface ParentReportResponse {
   attendance?: ParentReportAttendanceItem[];
   exams?: ParentReportExamItem[];
 }
+export const ParentReportResponse = {} as ParentReportResponse;

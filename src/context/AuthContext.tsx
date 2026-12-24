@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
-import { Center, Exam, PlanType, Submission, TeacherProfile } from '../types';
+import type { Center, Exam, PlanType, Submission, TeacherProfile } from '../types';
 import { PLAN_LIMITS } from '../lib/variantBuilder';
 
 interface AuthContextValue {
