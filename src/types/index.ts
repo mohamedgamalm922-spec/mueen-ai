@@ -1,8 +1,14 @@
-export type PlanType = 'free' | 'monthly' | 'term';
+export type PlanType = 'free' | 'monthly' | 'term' | 'solo' | 'center_sm' | 'center_md' | 'center_lg';
 export const PlanType = 'free' as PlanType;
 
 export type HeaderStyle = 'modern' | 'classic' | 'official' | 'minimal';
 export const HeaderStyle = 'modern' as HeaderStyle;
+
+export type CenterRole = 'owner' | 'teacher' | 'assistant';
+export type AttendanceStatus = 'present' | 'absent' | 'late';
+export type EngagementLevel = 'excellent' | 'normal' | 'weak';
+export type BankQuestionType = 'mcq' | 'tf' | 'essay';
+export type DifficultyLevel = 'easy' | 'medium' | 'hard';
 
 export interface TeacherProfile {
   id: string;
@@ -66,6 +72,8 @@ export const Exam = {} as Exam;
 export interface Submission {
   id: string;
   examId: string;
+  studentId?: string | null;
+  centerId?: string | null;
   studentName: string;
   parentPhone?: string;
   modelLetter: string;
@@ -77,5 +85,111 @@ export interface Submission {
   submittedAt: string;
 }
 export const Submission = {} as Submission;
+
 export type HeaderStyleType = HeaderStyle;
 export const HeaderStyleType = HeaderStyle;
+
+// ============================================================
+// أنواع النظام الجديد (السناتر، الطلاب، الحضور والسلوك، بنك الأسئلة، ولي الأمر)
+// ============================================================
+
+export interface Center {
+  id: string;
+  name: string;
+  slug?: string | null;
+  code_prefix: string;
+  logo_url?: string;
+  owner_id: string;
+  plan: PlanType | string;
+  ai_quota_limit: number;
+  ai_quota_used: number;
+  created_at?: string;
+}
+
+export interface CenterMember {
+  id: string;
+  center_id: string;
+  user_id: string;
+  role: CenterRole;
+  created_at?: string;
+}
+
+export interface Student {
+  id: string;
+  center_id?: string | null;
+  teacher_id: string;
+  student_code: string;
+  full_name: string;
+  parent_phone: string;
+  grade_level?: string;
+  group_name?: string;
+  created_at?: string;
+}
+
+export interface Session {
+  id: string;
+  center_id?: string | null;
+  teacher_id: string;
+  group_name: string;
+  title?: string;
+  session_date: string;
+  created_at?: string;
+}
+
+export interface AttendanceLog {
+  id?: string;
+  session_id: string;
+  student_id: string;
+  center_id?: string | null;
+  status: AttendanceStatus;
+  engagement: EngagementLevel;
+  behavior_note?: string;
+  created_at?: string;
+}
+
+export interface QuestionBankItem {
+  id?: string;
+  center_id?: string | null;
+  teacher_id: string;
+  subject: string;
+  grade_level?: string;
+  topic?: string;
+  q_type: BankQuestionType;
+  difficulty: DifficultyLevel;
+  question_text: string;
+  options: string[];
+  correct_answer: string;
+  is_shared_in_center?: boolean;
+  created_at?: string;
+}
+
+export interface ParentReportAttendanceItem {
+  session_date: string;
+  group_name: string;
+  title: string;
+  status: AttendanceStatus;
+  engagement: EngagementLevel;
+  behavior_note: string;
+}
+
+export interface ParentReportExamItem {
+  objective_score: number;
+  max_objective_score: number;
+  essay_score: number;
+  max_essay_score: number;
+  weak_topics: string[];
+  submitted_at: string;
+}
+
+export interface ParentReportResponse {
+  ok: boolean;
+  error?: string;
+  student?: {
+    full_name: string;
+    student_code: string;
+    grade_level: string;
+    group_name: string;
+  };
+  attendance?: ParentReportAttendanceItem[];
+  exams?: ParentReportExamItem[];
+}

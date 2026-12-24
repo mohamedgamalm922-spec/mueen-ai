@@ -37,19 +37,6 @@ interface GeneratorPageProps {
 
 const MAX_INLINE_FILE_BYTES = 12 * 1024 * 1024;
 
-function YoutubeIcon({ className = 'w-4 h-4' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="currentColor"
-      className={className}
-      aria-hidden="true"
-    >
-      <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
-    </svg>
-  );
-}
-
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -61,13 +48,6 @@ function fileToBase64(file: File): Promise<string> {
     reader.onerror = () => reject(new Error('تعذر قراءة بيانات الملف من الجهاز.'));
     reader.readAsDataURL(file);
   });
-}
-
-function isValidYoutubeUrl(url: string): boolean {
-  const trimmed = url.trim();
-  return /^(https?:\/\/)?(www\.|m\.)?(youtube\.com\/(watch\?v=|shorts\/|embed\/)|youtu\.be\/)[\w-]{6,}/i.test(
-    trimmed
-  );
 }
 
 export function GeneratorPage({
@@ -89,8 +69,7 @@ export function GeneratorPage({
   const [examTitle, setExamTitle] = useState('');
   const [gradeLevel, setGradeLevel] = useState('');
 
-  const [sourceMode, setSourceMode] = useState<'doc' | 'paste' | 'bank' | 'youtube'>('doc');
-  const [youtubeUrl, setYoutubeUrl] = useState('');
+  const [sourceMode, setSourceMode] = useState<'doc' | 'paste' | 'bank'>('doc');
   const [uploadedFileName, setUploadedFileName] = useState('');
   const [verifiedSummary, setVerifiedSummary] = useState('');
   const [isReadingFile, setIsReadingFile] = useState(false);
@@ -117,9 +96,8 @@ export function GeneratorPage({
     if (plan === 'free') {
       if (variantsCount > 1) setVariantsCount(1);
       if (questionCount > 15) setQuestionCount(15);
-      if (sourceMode === 'youtube') setSourceMode('doc');
     }
-  }, [plan, variantsCount, questionCount, sourceMode]);
+  }, [plan, variantsCount, questionCount]);
 
   const handleSelectQuestionCount = (rawVal: string | number) => {
     const num = Math.max(5, Math.min(60, Number(rawVal) || 5));
@@ -261,22 +239,7 @@ export function GeneratorPage({
       if (!parsedBank || parsedBank.totalCount === 0) {
         return {
           valid: false as const,
-          reason: 'يرجى رفع ملف بنك الأسئلة (Word أو Excel) أولاً.'
-        };
-      }
-      return { valid: true as const };
-    }
-    if (sourceMode === 'youtube') {
-      if (plan === 'free') {
-        return {
-          valid: false as const,
-          reason: 'إنشاء امتحان من فيديو يوتيوب متاح في الباقة الشهرية وباقة الترم فقط.'
-        };
-      }
-      if (!isValidYoutubeUrl(youtubeUrl)) {
-        return {
-          valid: false as const,
-          reason: 'يرجى إدخال رابط فيديو يوتيوب صحيح (مثل: https://www.youtube.com/watch?v=...).'
+          reason: 'يرجى رفع ملف بنك الأسئلة (Word أو Excel أو PDF) أولاً.'
         };
       }
       return { valid: true as const };
@@ -334,7 +297,6 @@ export function GeneratorPage({
       const cleanGrade = gradeLevel.trim();
       const effectiveVariantsCount = plan === 'free' ? 1 : variantsCount;
 
-      // وضع بنك أسئلة المعلم (خوارزمي 100% بدون AI أو إنترنت)
       if (sourceMode === 'bank' && parsedBank) {
         const selectedQuestions = selectQuestionsFromBank(
           parsedBank,
@@ -366,7 +328,6 @@ export function GeneratorPage({
         return;
       }
 
-      // أوضاع الذكاء الاصطناعي (ملف / نص / يوتيوب)
       const trimmedAiPrompt = plan !== 'free' ? aiCustomPrompt.trim() : '';
 
       const distributionNote =
@@ -380,16 +341,13 @@ export function GeneratorPage({
           ? `توزيع مخصص: ${customConfig.mcqPct}% اختيار من متعدد، ${customConfig.tfPct}% صح وخطأ، ${customConfig.essayPct}% مقالي (مستوى الصعوبة: ${customConfig.difficulty}).`
           : '50% اختيار من متعدد، 20% صح وخطأ، 30% أسئلة مقالية.';
 
-      const sourceBlock =
-        sourceMode === 'youtube'
-          ? `المصدر المرفق هو فيديو شرح تعليمي على يوتيوب على الرابط التالي: ${youtubeUrl.trim()}\nشاهد واستمع إلى محتوى الفيديو وما يُعرض على السبورة أو الشرائح بالكامل، واستخرج الأسئلة من الشرح الوارد في هذا الفيديو فقط، واذكر في حقل "reference" الدقيقة التقريبية (مثل: الدقيقة 04:15) لكل سؤال.`
-          : inlineFile
-          ? `المصدر المرفق عبارة عن ملف/صور تعليمية مرفقة مع الرسالة؛ اقرأ جميع النصوص والصور ولقطات الشاشة والجداول بداخلها بدقة واستخرج الأسئلة منها فقط.${
-              sourceText.trim()
-                ? `\nنص مساعد مستخرج من الملف:\n"""\n${sourceText.trim().slice(0, 10000)}\n"""`
-                : ''
-            }`
-          : `المحتوى التعليمي المصدر:\n"""\n${sourceText.trim().slice(0, 22000)}\n"""`;
+      const sourceBlock = inlineFile
+        ? `المصدر المرفق عبارة عن ملف/صور تعليمية مرفقة مع الرسالة؛ اقرأ جميع النصوص والصور ولقطات الشاشة والجداول بداخلها بدقة واستخرج الأسئلة منها فقط.${
+            sourceText.trim()
+              ? `\nنص مساعد مستخرج من الملف:\n"""\n${sourceText.trim().slice(0, 10000)}\n"""`
+              : ''
+          }`
+        : `المحتوى التعليمي المصدر:\n"""\n${sourceText.trim().slice(0, 22000)}\n"""`;
 
       const structuredPrompt = `
 أنت خبير تربوي متخصص في وضع الامتحانات للمناهج العربية والمصرية بالالتزام التام بالمصدر المرفق فقط.
@@ -412,7 +370,7 @@ ${sourceBlock}
       "options": ["الاختيار الأول", "الاختيار الثاني", "الاختيار الثالث", "الاختيار الرابع"],
       "correctIndex": 0,
       "points": 1,
-      "reference": "رقم الصفحة أو الدقيقة من الفيديو",
+      "reference": "رقم الصفحة من المصدر",
       "topic": "عنوان الدرس أو الجزئية"
     }
   ],
@@ -430,8 +388,7 @@ ${sourceBlock}
       const { data, error } = await supabase.functions.invoke('generate-exam', {
         body: {
           prompt: structuredPrompt,
-          model: 'gemini-3.5-flash-lite',
-          ...(sourceMode === 'youtube' ? { youtubeUrl: youtubeUrl.trim() } : {}),
+          tier: preset === 'auto_grade' || preset === 'quick_quiz' ? 'lite' : 'standard',
           ...(inlineFile && sourceMode === 'doc'
             ? {
                 fileBase64: inlineFile.base64,
@@ -612,28 +569,19 @@ ${sourceBlock}
                   </div>
                 </div>
 
-                {/* تبويبات اختيار مصدر الامتحان (4 أوضاع شاملة) */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 bg-slate-100 p-1.5 rounded-xl">
+                {/* تبويبات اختيار مصدر الامتحان */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-slate-100 p-1.5 rounded-xl">
                   {[
-                    { id: 'doc' as const, label: 'ملف PDF أو صورة', icon: FileText, proOnly: false, offlineBadge: false },
-                    { id: 'paste' as const, label: 'لصق نص الدرس', icon: BookOpen, proOnly: false, offlineBadge: false },
-                    { id: 'bank' as const, label: 'من بنك أسئلتي', icon: FileSpreadsheet, proOnly: false, offlineBadge: true },
-                    { id: 'youtube' as const, label: 'فيديو يوتيوب', icon: YoutubeIcon, proOnly: true, offlineBadge: false }
+                    { id: 'doc' as const, label: 'ملف PDF أو صورة', icon: FileText, offlineBadge: false },
+                    { id: 'paste' as const, label: 'لصق نص الدرس', icon: BookOpen, offlineBadge: false },
+                    { id: 'bank' as const, label: 'من بنك أسئلتي', icon: FileSpreadsheet, offlineBadge: true }
                   ].map((m) => {
                     const Icon = m.icon;
-                    const isLocked = m.proOnly && plan === 'free';
                     return (
                       <button
                         type="button"
                         key={m.id}
                         onClick={() => {
-                          if (isLocked) {
-                            const msg =
-                              'توليد الامتحانات من روابط فيديوهات يوتيوب متاح في الباقة الشهرية وباقة الترم فقط.';
-                            showToast(msg, 'error');
-                            onUpgradeRequest(msg);
-                            return;
-                          }
                           setSourceMode(m.id);
                           setFileError('');
                           setVerifiedSummary('');
@@ -642,30 +590,18 @@ ${sourceBlock}
                         className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                           sourceMode === m.id
                             ? 'bg-white text-[#1E3A8A] shadow-2xs'
-                            : isLocked
-                            ? 'text-slate-500 hover:text-slate-700'
                             : 'text-slate-600'
                         }`}
                       >
                         <Icon
                           className={`w-4 h-4 shrink-0 ${
-                            m.id === 'youtube'
-                              ? 'text-rose-600'
-                              : m.id === 'bank'
-                              ? 'text-emerald-600'
-                              : ''
+                            m.id === 'bank' ? 'text-emerald-600' : ''
                           }`}
                         />
                         <span>{m.label}</span>
                         {m.offlineBadge && (
                           <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900">
                             بدون AI
-                          </span>
-                        )}
-                        {isLocked && (
-                          <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">
-                            <Lock className="w-2.5 h-2.5" />
-                            Pro
                           </span>
                         )}
                       </button>
@@ -747,7 +683,7 @@ ${sourceBlock}
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-xs font-black text-emerald-950">
                         <Cpu className="w-4 h-4 text-[#10B981]" />
-                        <span>التوليد الخوارزمي الفوري من بنك أسئلة المعلم (Word / Excel)</span>
+                        <span>التوليد الخوارزمي الفوري من بنك أسئلة المعلم (Word / Excel / PDF)</span>
                       </div>
                       <div className="flex items-center gap-2">
                         <button
@@ -776,14 +712,14 @@ ${sourceBlock}
                           ? 'جاري تحليل وتصنيف الأسئلة من ملفك...'
                           : uploadedFileName && parsedBank
                           ? `تم تحميل بنك الأسئلة: ${uploadedFileName} (${parsedBank.totalCount} سؤال)`
-                          : 'اضغط لرفع ملف بنك الأسئلة الخاص بك (.xlsx أو .docx)'}
+                          : 'اضغط لرفع ملف بنك الأسئلة الخاص بك (.xlsx أو .docx أو .pdf)'}
                       </div>
                       <p className="text-xs text-slate-500 max-w-md leading-relaxed">
                         تقوم الخوارزمية بسحب العدد المطلوب وتوزيع الدرجات وتوليد حتى ٣ نماذج (أ، ب، ج) بصيغة Word جاهزة للطباعة فوراً بدون AI أو إنترنت.
                       </p>
                       <input
                         type="file"
-                        accept=".xlsx,.xls,.csv,.docx,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        accept=".xlsx,.xls,.csv,.docx,.pdf,.txt,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                         onChange={handleBankUpload}
                         className="hidden"
                       />
@@ -812,33 +748,6 @@ ${sourceBlock}
                         <span>{fileError}</span>
                       </div>
                     )}
-                  </div>
-                )}
-
-                {sourceMode === 'youtube' && (
-                  <div className="bg-rose-50/40 border-2 border-rose-200 rounded-2xl p-5 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="flex items-center gap-2 text-xs font-black text-slate-900">
-                        <YoutubeIcon className="w-5 h-5 text-rose-600" />
-                        <span>رابط فيديو الشرح على YouTube:</span>
-                      </label>
-                      <span className="text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900">
-                        مفعّل لباقتك (Pro)
-                      </span>
-                    </div>
-
-                    <input
-                      type="url"
-                      dir="ltr"
-                      value={youtubeUrl}
-                      onChange={(e) => setYoutubeUrl(e.target.value)}
-                      placeholder="https://www.youtube.com/watch?v=..."
-                      className="w-full px-3.5 py-3 rounded-xl border border-slate-300 bg-white text-sm font-mono text-left focus:border-[#1E3A8A] focus:outline-none"
-                    />
-
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      سيقوم الذكاء الاصطناعي بتحليل شرح الفيديو صوتاً وصورة (بما في ذلك السبورة والشرائح) واستخراج الأسئلة مع رقم الدقيقة لكل سؤال.
-                    </p>
                   </div>
                 )}
 
@@ -910,7 +819,7 @@ ${sourceBlock}
                     ) : (
                       <>
                         <strong>ضمان الالتزام بالمصدر:</strong> لن يتم توليد أي سؤال من خارج المحتوى
-                        المرفوع، مع إرفاق رقم الصفحة أو الدقيقة بجانب كل سؤال.
+                        المرفوع، مع إرفاق رقم الصفحة بجانب كل سؤال.
                       </>
                     )}
                   </span>
@@ -1176,8 +1085,6 @@ ${sourceBlock}
                     - <strong>المصدر:</strong>{' '}
                     {sourceMode === 'bank'
                       ? `بنك أسئلة المعلم (${uploadedFileName}) — خوارزمي بدون AI`
-                      : sourceMode === 'youtube'
-                      ? 'فيديو شرح يوتيوب'
                       : uploadedFileName || 'نص درس مكتوب'}
                   </p>
                   <p>

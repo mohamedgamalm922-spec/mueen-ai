@@ -1,29 +1,77 @@
 import { ExamVariant, ObjectiveQuestion, EssayQuestion } from '../types';
 
-export const PLAN_LIMITS: Record<
-  string,
-  { maxExams: number; maxQuestions: number; maxPdfPages: number; label: string; shortBadge: string }
-> = {
+export interface PlanLimitConfig {
+  maxExams: number;
+  maxQuestions: number;
+  maxPdfPages: number;
+  maxStudents: number;
+  maxTeachers: number;
+  priceEgp: number;
+  label: string;
+  shortBadge: string;
+}
+
+export const PLAN_LIMITS: Record<string, PlanLimitConfig> = {
   free: {
     maxExams: 3,
     maxQuestions: 15,
     maxPdfPages: 15,
+    maxStudents: 15,
+    maxTeachers: 1,
+    priceEgp: 0,
     label: 'التجربة المجانية',
     shortBadge: 'مجاني'
   },
-  monthly: {
-    maxExams: 35,
+  teacher: {
+    maxExams: 30,
     maxQuestions: 60,
     maxPdfPages: 30,
-    label: 'الباقة الشهرية Pro',
-    shortBadge: 'Pro شهري'
+    maxStudents: 150,
+    maxTeachers: 1,
+    priceEgp: 250,
+    label: 'باقة الأستاذ (فردي)',
+    shortBadge: 'أستاذ'
+  },
+  small_center: {
+    maxExams: 120,
+    maxQuestions: 60,
+    maxPdfPages: 30,
+    maxStudents: 600,
+    maxTeachers: 5,
+    priceEgp: 800,
+    label: 'باقة السنتر الصغير',
+    shortBadge: 'سنتر صغير'
+  },
+  large_center: {
+    maxExams: 350,
+    maxQuestions: 60,
+    maxPdfPages: 30,
+    maxStudents: 2000,
+    maxTeachers: 15,
+    priceEgp: 2000,
+    label: 'باقة السنتر الكبير',
+    shortBadge: 'سنتر كبير'
+  },
+  // توافق مع أي حسابات قديمة مسجلة بمفاتيح الباقات السابقة
+  monthly: {
+    maxExams: 30,
+    maxQuestions: 60,
+    maxPdfPages: 30,
+    maxStudents: 150,
+    maxTeachers: 1,
+    priceEgp: 250,
+    label: 'باقة الأستاذ (فردي)',
+    shortBadge: 'أستاذ'
   },
   term: {
-    maxExams: 150,
+    maxExams: 120,
     maxQuestions: 60,
     maxPdfPages: 30,
-    label: 'باقة الترم (٤ شهور)',
-    shortBadge: 'Pro ترم'
+    maxStudents: 600,
+    maxTeachers: 5,
+    priceEgp: 800,
+    label: 'باقة السنتر الصغير',
+    shortBadge: 'سنتر صغير'
   }
 };
 

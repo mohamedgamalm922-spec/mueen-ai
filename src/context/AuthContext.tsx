@@ -1,10 +1,11 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
-import { Exam, PlanType, Submission, TeacherProfile } from '../types';
+import { Center, Exam, PlanType, Submission, TeacherProfile } from '../types';
 import { PLAN_LIMITS } from '../lib/variantBuilder';
 
 interface AuthContextValue {
   teacher: TeacherProfile | null;
+  center: Center | null;
   isLoading: boolean;
   isPasswordRecovery: boolean;
   clearPasswordRecovery: () => void;
@@ -31,6 +32,7 @@ function detectRecoveryFromUrl(): boolean {
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [teacher, setTeacher] = useState<TeacherProfile | null>(null);
+  const [center, setCenter] = useState<Center | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(() =>
     detectRecoveryFromUrl()
@@ -100,6 +102,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isAdmin: Boolean(row.is_admin)
       });
 
+      // جلب بيانات السنتر (إن وجد) كمالك أو كعضو بدون كسر التطبيق إذا لم تُنشأ الجداول بعد
+      try {
+        const { data: ownedCenter } = await supabase
+          .from('centers')
+          .select('*')
+          .eq('owner_id', userId)
+          .limit(1)
+          .maybeSingle();
+
+        if (ownedCenter) {
+          setCenter(ownedCenter as Center);
+        } else {
+          const { data: memberRow } = await supabase
+            .from('center_members')
+            .select('center_id, centers(*)')
+            .eq('user_id', userId)
+            .limit(1)
+            .maybeSingle();
+
+          setCenter(((memberRow as any)?.centers as Center) || null);
+        }
+      } catch {
+        setCenter(null);
+      }
+
       const { data: cloudExams } = await supabase
         .from('exams')
         .select('*')
@@ -131,6 +158,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               cloudSubs.map((s: any) => ({
                 id: s.id,
                 examId: s.exam_id,
+                studentId: s.student_id || null,
+                centerId: s.center_id || null,
                 studentName: s.student_name,
                 parentPhone: s.parent_phone || '',
                 modelLetter: s.model_letter,
@@ -171,9 +200,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (recoveryInUrl) {
-        // إبقاء المستخدم في وضع تعيين كلمة المرور دون فتح الحساب كمسجّل دخول
         setIsPasswordRecovery(true);
         setTeacher(null);
+        setCenter(null);
         setIsLoading(false);
         return;
       }
@@ -189,6 +218,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (event === 'PASSWORD_RECOVERY' || detectRecoveryFromUrl()) {
         setIsPasswordRecovery(true);
         setTeacher(null);
+        setCenter(null);
         setIsLoading(false);
         return;
       }
@@ -197,6 +227,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loadTeacherData(session.user.id, session.user.email || '', session.user.user_metadata);
       } else {
         setTeacher(null);
+        setCenter(null);
         setExams([]);
         setSubmissions([]);
       }
@@ -291,6 +322,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .from('submissions')
       .insert({
         exam_id: subData.examId,
+        student_id: subData.studentId ?? null,
+        center_id: subData.centerId ?? center?.id ?? null,
         student_name: subData.studentName,
         parent_phone: subData.parentPhone,
         model_letter: subData.modelLetter,
@@ -351,6 +384,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     clearPasswordRecovery();
     await supabase.auth.signOut();
     setTeacher(null);
+    setCenter(null);
     setExams([]);
     setSubmissions([]);
   };
@@ -359,6 +393,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     <AuthContext.Provider
       value={{
         teacher,
+        center,
         isLoading,
         isPasswordRecovery,
         clearPasswordRecovery,

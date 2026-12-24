@@ -1,6 +1,9 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import {
   ArrowRight,
+  BookMarked,
+  BookOpen,
+  Calendar,
   CheckCircle2,
   FileSpreadsheet,
   GraduationCap,
@@ -12,6 +15,7 @@ import {
   ShieldCheck,
   Sparkles,
   UserCheck,
+  Users,
   X
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -24,6 +28,11 @@ import { GeneratorPage } from './pages/GeneratorPage';
 import { PreviewPage } from './pages/PreviewPage';
 import { GradingPage } from './pages/GradingPage';
 import { ResultsPage } from './pages/ResultsPage';
+import StudentsPage from './pages/StudentsPage';
+import AttendancePage from './pages/AttendancePage';
+import ParentPortalPage from './pages/ParentPortalPage';
+import QuestionBankPage from './pages/QuestionBankPage';
+import { CenterBadge } from './components/CenterBadge';
 import { CheckoutModal } from './components/CheckoutModal';
 import { AdminActivationModal } from './components/AdminActivationModal';
 
@@ -34,7 +43,11 @@ type ViewName =
   | 'generator'
   | 'preview'
   | 'grading'
-  | 'results';
+  | 'results'
+  | 'students'
+  | 'attendance'
+  | 'question-bank'
+  | 'parent';
 
 const VALID_VIEWS: ViewName[] = [
   'landing',
@@ -43,11 +56,15 @@ const VALID_VIEWS: ViewName[] = [
   'generator',
   'preview',
   'grading',
-  'results'
+  'results',
+  'students',
+  'attendance',
+  'question-bank',
+  'parent'
 ];
 
 function MueenShell() {
-  const { teacher, isLoading, isPasswordRecovery, signOut } = useAuth();
+  const { teacher, center, isLoading, isPasswordRecovery, signOut } = useAuth();
   const [view, setView] = useState<ViewName>('landing');
   const [viewHistory, setViewHistory] = useState<ViewName[]>([]);
   const [postAuthTarget, setPostAuthTarget] = useState<ViewName>('generator');
@@ -111,7 +128,6 @@ function MueenShell() {
         return;
       }
 
-      // إنهاء الجلسة المؤقتة فوراً وتوجيه المعلم لتسجيل الدخول بكلمة المرور الجديدة بنفسه
       await signOut();
       setNewPassword('');
       setConfirmNewPassword('');
@@ -203,7 +219,6 @@ function MueenShell() {
     );
   }
 
-  // شاشة مخصصة لتعيين كلمة المرور الجديدة قبل السماح بدخول المنصة
   if (isPasswordRecovery) {
     return (
       <div dir="rtl" className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col">
@@ -304,6 +319,23 @@ function MueenShell() {
     );
   }
 
+  const navItems: Array<{
+    id: ViewName;
+    label: string;
+    icon: any;
+    isPublic?: boolean;
+  }> = [
+    { id: 'students', label: 'الطلاب والأكواد', icon: Users },
+    { id: 'attendance', label: 'الحضور والسلوك', icon: Calendar },
+    { id: 'question-bank', label: 'بنك الأسئلة', icon: BookMarked },
+    { id: 'generator', label: 'مولّد الامتحانات', icon: Sparkles },
+    { id: 'preview', label: 'المعاينة والطباعة', icon: Printer },
+    { id: 'grading', label: 'التصحيح الذكي', icon: QrCode },
+    { id: 'results', label: 'كشف الدرجات', icon: FileSpreadsheet },
+    { id: 'branding', label: 'هوية المدرس', icon: UserCheck },
+    { id: 'parent', label: 'بوابة ولي الأمر', icon: BookOpen, isPublic: true }
+  ];
+
   return (
     <div dir="rtl" className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col">
       {toast && (
@@ -320,8 +352,8 @@ function MueenShell() {
       )}
 
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-xs border-b border-slate-200 print:hidden">
-        <div className="w-full px-4 sm:px-8 lg:px-14 h-16 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+        <div className="w-full px-4 sm:px-8 lg:px-10 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 shrink-0">
             {view !== 'landing' && (
               <button
                 type="button"
@@ -337,53 +369,43 @@ function MueenShell() {
             <button
               type="button"
               onClick={() => goToView('landing')}
-              className="flex items-center gap-2.5 cursor-pointer"
+              className="cursor-pointer"
             >
-              <div className="w-10 h-10 rounded-xl bg-[#1E3A8A] text-white flex items-center justify-center shadow-xs">
-                <GraduationCap className="w-6 h-6 text-[#10B981]" />
-              </div>
-              <div className="text-right">
-                <div className="font-black text-lg text-[#1E3A8A] leading-none">مُعِين</div>
-                <div className="text-[10px] font-bold text-slate-500">Mu&apos;een AI</div>
-              </div>
+              <CenterBadge center={center} variant="header" />
             </button>
           </div>
 
-          <nav className="hidden lg:flex items-center gap-1.5">
-            {[
-              { id: 'generator' as ViewName, label: 'مولّد الامتحانات', icon: Sparkles },
-              { id: 'preview' as ViewName, label: 'المعاينة والطباعة', icon: Printer },
-              { id: 'grading' as ViewName, label: 'التصحيح الذكي', icon: QrCode },
-              { id: 'results' as ViewName, label: 'كشف الدرجات', icon: FileSpreadsheet },
-              { id: 'branding' as ViewName, label: 'هوية المدرس', icon: UserCheck }
-            ].map((item) => {
+          <nav className="hidden xl:flex items-center gap-1">
+            {navItems.map((item) => {
               const Icon = item.icon;
               const active = view === item.id;
               return (
                 <button
                   type="button"
                   key={item.id}
-                  onClick={() => navigateProtected(item.id)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  onClick={() =>
+                    item.isPublic ? goToView(item.id) : navigateProtected(item.id)
+                  }
+                  className={`px-2 py-2 rounded-xl text-[11px] font-extrabold flex items-center gap-1 transition-all cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-[#1E3A8A] text-white shadow-2xs'
                       : 'text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  <Icon className={`w-4 h-4 ${active ? 'text-[#10B981]' : 'text-[#1E3A8A]'}`} />
+                  <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#10B981]' : 'text-[#1E3A8A]'}`} />
                   <span>{item.label}</span>
                 </button>
               );
             })}
           </nav>
 
-          <div className="hidden sm:flex items-center gap-2">
+          <div className="hidden sm:flex items-center gap-2 shrink-0">
             {teacher ? (
               <>
                 <button
                   type="button"
                   onClick={() => handleUpgradeRequest()}
-                  className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-xs font-extrabold cursor-pointer"
+                  className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-xs font-extrabold cursor-pointer whitespace-nowrap"
                 >
                   {limits.shortBadge} ({remainingExams}/{maxAllowed})
                 </button>
@@ -420,7 +442,7 @@ function MueenShell() {
                   setPostAuthTarget('generator');
                   goToView('auth');
                 }}
-                className="px-4 py-2 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-xs cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-xs cursor-pointer whitespace-nowrap"
               >
                 تسجيل الدخول / حساب جديد
               </button>
@@ -430,25 +452,21 @@ function MueenShell() {
           <button
             type="button"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="lg:hidden p-2 rounded-xl bg-slate-100 text-slate-800 cursor-pointer"
+            className="xl:hidden p-2 rounded-xl bg-slate-100 text-slate-800 cursor-pointer"
           >
             {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
         </div>
 
         {mobileMenuOpen && (
-          <div className="lg:hidden bg-white border-t border-slate-200 p-4 space-y-2">
-            {[
-              { id: 'generator' as ViewName, label: 'مولّد الامتحانات' },
-              { id: 'preview' as ViewName, label: 'المعاينة والطباعة' },
-              { id: 'grading' as ViewName, label: 'التصحيح الذكي' },
-              { id: 'results' as ViewName, label: 'كشف الدرجات' },
-              { id: 'branding' as ViewName, label: 'هوية المدرس' }
-            ].map((item) => (
+          <div className="xl:hidden bg-white border-t border-slate-200 p-4 space-y-2">
+            {navItems.map((item) => (
               <button
                 type="button"
                 key={item.id}
-                onClick={() => navigateProtected(item.id)}
+                onClick={() =>
+                  item.isPublic ? goToView(item.id) : navigateProtected(item.id)
+                }
                 className={`w-full text-right px-4 py-2.5 rounded-xl text-xs font-extrabold block ${
                   view === item.id
                     ? 'bg-blue-50 text-[#1E3A8A]'
@@ -536,6 +554,34 @@ function MueenShell() {
           />
         )}
 
+        {view === 'students' && teacher && (
+          <StudentsPage
+            teacherId={teacher.id}
+            center={center}
+            onBack={handleGoBack}
+          />
+        )}
+
+        {view === 'attendance' && teacher && (
+          <AttendancePage
+            teacherId={teacher.id}
+            center={center}
+            onBack={handleGoBack}
+          />
+        )}
+
+        {view === 'question-bank' && teacher && (
+          <QuestionBankPage
+            teacherId={teacher.id}
+            center={center}
+            onBack={handleGoBack}
+          />
+        )}
+
+        {view === 'parent' && (
+          <ParentPortalPage onBack={handleGoBack} />
+        )}
+
         {view === 'generator' && (
           <GeneratorPage
             onOpenBranding={() => goToView('branding')}
@@ -584,7 +630,7 @@ function MueenShell() {
 
       <footer className="bg-white border-t border-slate-200 py-6 px-4 text-center text-xs text-slate-500 print:hidden">
         <div className="font-extrabold text-[#1E3A8A]">
-          مُعِين - Mu&apos;een AI • منصة المعلم العربي لإعداد وتصحيح الامتحانات بالذكاء الاصطناعي
+          مُعِين - Mu&apos;een AI • منصة المعلم والسنتر العربي لمتابعة الطلاب وإعداد وتصحيح الامتحانات
         </div>
         <div className="mt-1">© {new Date().getFullYear()} جميع الحقوق محفوظة</div>
       </footer>

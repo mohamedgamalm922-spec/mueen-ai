@@ -47,7 +47,6 @@ function resolveCorrectOptionIndex(rawAnswer: string, options: string[]): number
   const clean = rawAnswer.trim();
   if (!clean) return 0;
 
-  // تطابق مع الحروف العربية أو الإنجليزية أو الأرقام
   const letterMap: Record<string, number> = {
     'أ': 0, 'ا': 0, 'a': 0, '1': 0,
     'ب': 1, 'b': 1, '2': 1,
@@ -60,11 +59,9 @@ function resolveCorrectOptionIndex(rawAnswer: string, options: string[]): number
     return letterMap[normalizedKey];
   }
 
-  // تطابق مع صواب / خطأ
   if (/^(صواب|صح|true|t|نعم)$/i.test(normalizedKey)) return 0;
   if (/^(خطأ|خطا|false|f|لا)$/i.test(normalizedKey)) return 1;
 
-  // تطابق نص الإجابة مع أحد الاختيارات
   const exactIdx = options.findIndex(
     (opt) => opt.trim().toLowerCase() === clean.toLowerCase()
   );
@@ -188,7 +185,6 @@ function parseTextQuestionBank(rawText: string): ParsedQuestionBank {
     .map((l) => l.trim())
     .filter(Boolean);
 
-  // تقسيم النص إلى كتل أسئلة بناءً على الترقيم (1- أو 1. أو س1:)
   const blocks: string[][] = [];
   let currentBlock: string[] = [];
 
@@ -210,14 +206,12 @@ function parseTextQuestionBank(rawText: string): ParsedQuestionBank {
     let correctRaw = '';
     let points = 0;
 
-    // استخراج الدرجة إن وجدت مثل [2 درجة] أو (3 درجات)
     const pointsMatch = fullBlockText.match(/[\[(]\s*(\d+)\s*(?:درجة|درجات|نقطة)?\s*[\])]/);
     if (pointsMatch) {
       points = Number(pointsMatch[1]) || 0;
       questionText = questionText.replace(pointsMatch[0], '').trim();
     }
 
-    // استخراج الإجابة إن وجدت مثل [الإجابة: أ] أو الإجابة: ب
     const ansMatch = fullBlockText.match(
       /(?:الإجابة(?:\s+الصحيحة|\s+النموذجية)?|الحل|الجواب)\s*[:\-]\s*([^\n\]\)]+)/i
     );
@@ -226,7 +220,6 @@ function parseTextQuestionBank(rawText: string): ParsedQuestionBank {
       questionText = questionText.replace(ansMatch[0], '').replace(/[\[(]\s*[\])]/g, '').trim();
     }
 
-    // استخراج الاختيارات سواء كانت في سطر واحد (أ) ... (ب) ... أو في أسطر منفصلة
     const remainingText = block
       .slice(1)
       .filter((l) => !/^(?:الإجابة|الحل|الجواب)/i.test(l))
@@ -256,7 +249,6 @@ function parseTextQuestionBank(rawText: string): ParsedQuestionBank {
         topic: 'عام'
       });
     } else if (inlineOptions.length >= 2) {
-      // التحقق مما إذا كان المعلم وضع علامة * بجانب الاختيار الصحيح
       let starIndex = -1;
       const cleanedOptions = inlineOptions.map((opt, idx) => {
         if (opt.startsWith('*') || opt.endsWith('*')) {
@@ -326,7 +318,15 @@ export async function parseTeacherQuestionBankFile(
     return parseExcelQuestionBank(buffer);
   }
 
+  const isPdf = file.type === 'application/pdf' || lowerName.endsWith('.pdf');
   const { text } = await parseEducationalFile(file, 100);
+
+  if (isPdf && (!text || text.trim().length < 15)) {
+    throw new Error(
+      'ملف الـ PDF لا يحتوي على نص قابل للاستخراج (قد يكون عبارة عن صور ممسوحة ضوئياً). استخدم ملف PDF نصي أو Word أو Excel.'
+    );
+  }
+
   return parseTextQuestionBank(text);
 }
 
@@ -375,7 +375,6 @@ export function selectQuestionsFromBank(
     Math.max(0, totalToPick - targetMcq - targetTf)
   );
 
-  // تعويض أي نقص من الأنواع الأخرى المتاحة في بنك المعلم للوصول للعدد المطلوب
   let currentTotal = targetMcq + targetTf + targetEssay;
   while (currentTotal < totalToPick) {
     if (targetMcq < mcqPool.length) {
@@ -504,4 +503,4 @@ export async function downloadQuestionBankTemplateDocx(): Promise<void> {
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 2000);
-}
+} 
