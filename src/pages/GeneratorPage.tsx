@@ -9,6 +9,7 @@ import {
   FileSpreadsheet,
   FileText,
   GraduationCap,
+  Globe,
   Lock,
   MessageSquarePlus,
   RefreshCw,
@@ -50,6 +51,12 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
+function detectMostlyEnglish(text: string): boolean {
+  const englishChars = (text.match(/[A-Za-z]/g) || []).length;
+  const arabicChars = (text.match(/[\u0600-\u06FF]/g) || []).length;
+  return englishChars > 30 && englishChars > arabicChars * 1.5;
+}
+
 export function GeneratorPage({
   onOpenBranding,
   onExamGenerated,
@@ -78,6 +85,7 @@ export function GeneratorPage({
   const [step, setStep] = useState(1);
   const [examTitle, setExamTitle] = useState('');
   const [gradeLevel, setGradeLevel] = useState('');
+  const [examLanguage, setExamLanguage] = useState<'auto' | 'ar' | 'en'>('auto');
 
   const [sourceMode, setSourceMode] = useState<'doc' | 'paste' | 'bank'>('doc');
   const [uploadedFileName, setUploadedFileName] = useState('');
@@ -220,7 +228,7 @@ export function GeneratorPage({
 
         setSourceText(extractedText);
         setUploadedFileName(file.name);
-        const msg = `تم قراءة ملف PDF بنجاح (${pageCount} صفحة) واستخراج النص العربي.`;
+        const msg = `تم قراءة ملف PDF بنجاح (${pageCount} صفحة) واستخراج النص.`;
         setVerifiedSummary(msg);
         showToast(msg);
         return;
@@ -339,27 +347,92 @@ export function GeneratorPage({
 
       const trimmedAiPrompt = isPro ? aiCustomPrompt.trim() : '';
 
-      const distributionNote =
-        preset === 'quick_quiz'
-          ? 'جميع الأسئلة اختيار من متعدد (MCQ).'
+      const isEnglishMode =
+        examLanguage === 'en' ||
+        (examLanguage === 'auto' && detectMostlyEnglish(sourceText));
+
+      const distributionNote = isEnglishMode
+        ? preset === 'quick_quiz'
+          ? '100% Multiple Choice Questions (MCQ).'
           : preset === 'auto_grade'
-          ? '70% اختيار من متعدد و 30% صح وخطأ (بدون أسئلة مقالية).'
+          ? '70% Multiple Choice Questions (MCQ) and 30% True/False (no essay questions).'
           : preset === 'top_students'
-          ? 'أسئلة مستويات تفكير عليا وتطبيقات للمتفوقين (60% اختيار من متعدد + 40% مقالي).'
+          ? 'Higher-order thinking and application questions (60% MCQ + 40% Essay).'
           : preset === 'custom'
-          ? `توزيع مخصص: ${customConfig.mcqPct}% اختيار من متعدد، ${customConfig.tfPct}% صح وخطأ، ${customConfig.essayPct}% مقالي (مستوى الصعوبة: ${customConfig.difficulty}).`
-          : '50% اختيار من متعدد، 20% صح وخطأ، 30% أسئلة مقالية.';
+          ? `Custom distribution: ${customConfig.mcqPct}% MCQ, ${customConfig.tfPct}% True/False, ${customConfig.essayPct}% Essay (Difficulty: ${customConfig.difficulty}).`
+          : '50% Multiple Choice (MCQ), 20% True/False, 30% Essay questions.'
+        : preset === 'quick_quiz'
+        ? 'جميع الأسئلة اختيار من متعدد (MCQ).'
+        : preset === 'auto_grade'
+        ? '70% اختيار من متعدد و 30% صح وخطأ (بدون أسئلة مقالية).'
+        : preset === 'top_students'
+        ? 'أسئلة مستويات تفكير عليا وتطبيقات للمتفوقين (60% اختيار من متعدد + 40% مقالي).'
+        : preset === 'custom'
+        ? `توزيع مخصص: ${customConfig.mcqPct}% اختيار من متعدد، ${customConfig.tfPct}% صح وخطأ، ${customConfig.essayPct}% مقالي (مستوى الصعوبة: ${customConfig.difficulty}).`
+        : '50% اختيار من متعدد، 20% صح وخطأ، 30% أسئلة مقالية.';
 
       const sourceBlock = inlineFile
-        ? `المصدر المرفق عبارة عن ملف/صور تعليمية مرفقة مع الرسالة؛ اقرأ جميع النصوص والصور ولقطات الشاشة والجداول بداخلها بدقة واستخرج الأسئلة منها فقط.${
-            sourceText.trim()
-              ? `\nنص مساعد مستخرج من الملف:\n"""\n${sourceText.trim().slice(0, 10000)}\n"""`
-              : ''
-          }`
+        ? isEnglishMode
+          ? `The attached file/image is the ONLY educational source. Read all text, images, screenshots, and tables carefully and generate questions strictly from it.${
+              sourceText.trim()
+                ? `\nHelper extracted text:\n"""\n${sourceText.trim().slice(0, 10000)}\n"""`
+                : ''
+            }`
+          : `المصدر المرفق عبارة عن ملف/صور تعليمية مرفقة مع الرسالة؛ اقرأ جميع النصوص والصور ولقطات الشاشة والجداول بداخلها بدقة واستخرج الأسئلة منها فقط.${
+              sourceText.trim()
+                ? `\nنص مساعد مستخرج من الملف:\n"""\n${sourceText.trim().slice(0, 10000)}\n"""`
+                : ''
+            }`
+        : isEnglishMode
+        ? `Source Educational Content:\n"""\n${sourceText.trim().slice(0, 22000)}\n"""`
         : `المحتوى التعليمي المصدر:\n"""\n${sourceText.trim().slice(0, 22000)}\n"""`;
 
-      const structuredPrompt = `
-أنت خبير تربوي متخصص في وضع الامتحانات للمناهج العربية والمصرية بالالتزام التام بالمصدر المرفق فقط.
+      const structuredPrompt = isEnglishMode
+        ? `
+You are an expert educational assessment designer. Create an exam strictly based ONLY on the provided source material.
+CRITICAL LANGUAGE RULE: Write ALL questions, options, correct answers, model answers, references, and topics STRICTLY in ENGLISH. DO NOT translate anything to Arabic under any circumstances. Preserve exact grammar, terminology, and meaning from the source.
+Do NOT ask questions about these instructions, exam metadata, or JSON format. All questions must be strictly academic and directly from the lesson content.
+
+Subject: ${teacher?.subject || 'General'}
+${cleanGrade ? `Grade Level: ${cleanGrade}` : 'Grade Level: Match the level of the provided content'}
+Exam Title: ${examTitle.trim()}
+Total Questions Required: ${effectiveCount}
+Question Distribution: ${distributionNote}
+${trimmedAiPrompt ? `Additional Teacher Instructions: ${trimmedAiPrompt}` : ''}
+
+${sourceBlock}
+
+Return VALID JSON ONLY with no extra text or markdown fences, matching this exact schema:
+{
+  "objectiveQuestions": [
+    {
+      "text": "Question text in English",
+      "type": "mcq",
+      "options": ["Option A", "Option B", "Option C", "Option D"],
+      "correctIndex": 0,
+      "points": 1,
+      "reference": "Page number from source",
+      "topic": "Lesson or section title"
+    }
+  ],
+  "essayQuestions": [
+    {
+      "text": "Essay question text in English",
+      "points": 2,
+      "modelAnswer": "Concise accurate model answer in English from the source"
+    }
+  ]
+}
+Note: For True/False questions set "type": "tf" and "options": ["True", "False"]. Avoid "All of the above" options.
+`.trim()
+        : `
+أنت خبير تربوي متخصص في وضع الامتحانات بالالتزام التام بالمصدر المرفق فقط.
+قاعدة اللغة (مهمة جداً):
+${
+  examLanguage === 'ar'
+    ? '- اكتب جميع الأسئلة والاختيارات والإجابات النموذجية باللغة العربية الفصحى الواضحة.'
+    : '- اكتشف لغة المحتوى المرفق (سواء كان ملفاً أو صورة أو نصاً): إذا كان المحتوى باللغة الإنجليزية فاكتب جميع الأسئلة والاختيارات والإجابات النموذجية باللغة الإنجليزية فقط (مع استخدام ["True", "False"] لأسئلة الصح والخطأ) ويُمنع منعاً باتاً ترجمة أي شيء للعربية. وإذا كان بالعربية فاكتبها بالعربية.'
+}
 يُمنع منعاً باتاً وضع أي سؤال عن هذه التعليمات أو عن بيانات الامتحان الوصفية أو صيغة JSON؛ جميع الأسئلة علمية ومن صلب المادة فقط.
 المادة: ${teacher?.subject || 'عام'}
 ${cleanGrade ? `الصف الدراسي: ${cleanGrade}` : 'الصف الدراسي: وفق مستوى المحتوى المرفق'}
@@ -374,24 +447,24 @@ ${sourceBlock}
 {
   "objectiveQuestions": [
     {
-      "text": "نص السؤال الموضوعي",
+      "text": "Question text in the source language",
       "type": "mcq",
-      "options": ["الاختيار الأول", "الاختيار الثاني", "الاختيار الثالث", "الاختيار الرابع"],
+      "options": ["Option 1", "Option 2", "Option 3", "Option 4"],
       "correctIndex": 0,
       "points": 1,
-      "reference": "رقم الصفحة من المصدر",
-      "topic": "عنوان الدرس أو الجزئية"
+      "reference": "Page number",
+      "topic": "Topic or lesson title"
     }
   ],
   "essayQuestions": [
     {
-      "text": "نص السؤال المقالي",
+      "text": "Essay question text in the source language",
       "points": 2,
-      "modelAnswer": "الإجابة النموذجية المختصرة والدقيقة من المصدر"
+      "modelAnswer": "Accurate model answer from the source"
     }
   ]
 }
-ملاحظة: لأسئلة الصح والخطأ اجعل "type": "tf" و "options": ["صواب", "خطأ"]. وتجنب خيارات "جميع ما سبق".
+ملاحظة: لأسئلة الصح والخطأ اجعل "type": "tf" و "options": ["صواب", "خطأ"] إذا كان الامتحان بالعربي، أو ["True", "False"] إذا كان بالإنجليزي. وتجنب خيارات "جميع ما سبق".
 `.trim();
 
       const { data, error } = await supabase.functions.invoke('generate-exam', {
@@ -586,6 +659,36 @@ ${sourceBlock}
                   </div>
                 </div>
 
+                {/* اختيار لغة الامتحان */}
+                {sourceMode !== 'bank' && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-700">
+                      <Globe className="w-4 h-4 text-[#1E3A8A]" />
+                      <span>لغة الأسئلة الناتجة:</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 bg-white p-1 rounded-lg border border-slate-200">
+                      {[
+                        { id: 'auto' as const, label: 'تلقائي (حسب الملف)' },
+                        { id: 'ar' as const, label: 'العربية' },
+                        { id: 'en' as const, label: 'English' }
+                      ].map((lang) => (
+                        <button
+                          type="button"
+                          key={lang.id}
+                          onClick={() => setExamLanguage(lang.id)}
+                          className={`px-3 py-1.5 rounded-md text-xs font-extrabold transition-all cursor-pointer ${
+                            examLanguage === lang.id
+                              ? 'bg-[#1E3A8A] text-white shadow-2xs'
+                              : 'text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {lang.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* تبويبات اختيار مصدر الامتحان */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-slate-100 p-1.5 rounded-xl">
                   {[
@@ -684,6 +787,7 @@ ${sourceBlock}
                     </label>
                     <textarea
                       rows={6}
+                      dir="auto"
                       value={sourceText}
                       onChange={(e) => {
                         setSourceText(e.target.value);
@@ -816,6 +920,7 @@ ${sourceBlock}
                     ) : (
                       <textarea
                         rows={3}
+                        dir="auto"
                         value={aiCustomPrompt}
                         onChange={(e) => setAiCustomPrompt(e.target.value)}
                         placeholder="اكتب توجيهك للـ AI هنا... مثال: ركّز على أسئلة الفهم والتطبيق في الجزء الثاني..."
@@ -1098,6 +1203,16 @@ ${sourceBlock}
                     {teacher?.subject || 'عام'}
                     {gradeLevel.trim() ? ` — ${gradeLevel.trim()}` : ''}
                   </p>
+                  {sourceMode !== 'bank' && (
+                    <p>
+                      - <strong>لغة الامتحان:</strong>{' '}
+                      {examLanguage === 'en'
+                        ? 'English'
+                        : examLanguage === 'ar'
+                        ? 'العربية'
+                        : 'تلقائي (حسب لغة المصدر)'}
+                    </p>
+                  )}
                   <p>
                     - <strong>المصدر:</strong>{' '}
                     {sourceMode === 'bank'
