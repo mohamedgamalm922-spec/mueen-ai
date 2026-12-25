@@ -33,6 +33,7 @@ import StudentsPage from './pages/StudentsPage';
 import AttendancePage from './pages/AttendancePage';
 import ParentPortalPage from './pages/ParentPortalPage';
 import QuestionBankPage from './pages/QuestionBankPage';
+import { OnlineExamPage } from './pages/OnlineExamPage';
 import { CenterBadge } from './components/CenterBadge';
 import { CheckoutModal } from './components/CheckoutModal';
 import { AdminActivationModal } from './components/AdminActivationModal';
@@ -90,6 +91,9 @@ function MueenShell() {
     setTimeout(() => setToast(null), 4000);
   }, []);
 
+  const onlineMatch = window.location.hash.match(/^#exam\/([a-zA-Z0-9-]+)$/);
+  const onlineExamId = onlineMatch ? onlineMatch[1] : null;
+
   const goToView = useCallback(
     (nextView: ViewName, options?: { replace?: boolean }) => {
       setMobileMenuOpen(false);
@@ -142,7 +146,7 @@ function MueenShell() {
   };
 
   useEffect(() => {
-    if (isPasswordRecovery) return;
+    if (isPasswordRecovery || onlineExamId) return;
 
     const initialHash = window.location.hash.replace('#', '') as ViewName;
     const initialView: ViewName = VALID_VIEWS.includes(initialHash) ? initialHash : 'landing';
@@ -176,7 +180,7 @@ function MueenShell() {
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [isPasswordRecovery]);
+  }, [isPasswordRecovery, onlineExamId]);
 
   const handleGoBack = () => {
     if (viewHistory.length > 0) {
@@ -203,6 +207,10 @@ function MueenShell() {
       reason
     });
   };
+
+  if (onlineExamId) {
+    return <OnlineExamPage examId={onlineExamId} />;
+  }
 
   const plan = teacher?.plan || 'free';
   const isPro = Boolean(teacher && plan !== 'free');

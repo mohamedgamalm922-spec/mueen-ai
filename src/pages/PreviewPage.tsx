@@ -2,15 +2,19 @@ import React, { useState, useEffect } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Copy,
   Download,
   FileText,
+  Globe,
   Lock,
   Printer,
   QrCode,
   Sparkles,
-  Trash2
+  Trash2,
+  X
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { supabase } from '../lib/supabase';
 import { ExamHeaderRender } from '../components/ExamHeaderRender';
 import { exportExamToDocx } from '../lib/exporters';
 
@@ -35,6 +39,7 @@ export function PreviewPage({
 }: PreviewPageProps) {
   const { teacher, exams, deleteExam } = useAuth();
   const plan = teacher?.plan || 'free';
+  const isPro = plan !== 'free';
   const currentExam = exams.find((e) => e.id === selectedExamId) || exams[0] || null;
 
   const [previewModel, setPreviewModel] = useState('أ');
@@ -42,6 +47,12 @@ export function PreviewPage({
   const [isExportingDocx, setIsExportingDocx] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  const [showOnlineModal, setShowOnlineModal] = useState(false);
+  const [onlineEnabled, setOnlineEnabled] = useState(false);
+  const [onlineTimeLimit, setOnlineTimeLimit] = useState(30);
+  const [showAnswersAfterSubmit, setShowAnswersAfterSubmit] = useState(true);
+  const [isSavingOnline, setIsSavingOnline] = useState(false);
 
   useEffect(() => {
     if (currentExam && !currentExam.variants[previewModel]) {
@@ -77,8 +88,60 @@ export function PreviewPage({
   }
 
   const activeVariant = currentExam.variants[previewModel] || currentExam.variants['أ'];
+  const onlineUrl = `${window.location.origin}${window.location.pathname}#exam/${currentExam.id}`;
 
-  // تحديد عنوان القسم الأول والثاني ديناميكياً حسب أنواع الأسئلة الموجودة فعلياً
+  const handleOpenOnlineModal = async () => {
+    if (!isPro) {
+      const lockMsg =
+        'ميزة إرسال الامتحان الإلكتروني للطلاب وظهور النتيجة فوراً متاحة في الباقات المدفوعة (Pro) فقط.';
+      showToast(lockMsg, 'error');
+      onUpgradeRequest(lockMsg);
+      return;
+    }
+
+    const { data } = await supabase
+      .from('exams')
+      .select('is_online, online_time_limit, show_answers_after_submit')
+      .eq('id', currentExam.id)
+      .maybeSingle();
+
+    if (data) {
+      setOnlineEnabled(Boolean(data.is_online));
+      setOnlineTimeLimit(Number(data.online_time_limit ?? 30));
+      setShowAnswersAfterSubmit(Boolean(data.show_answers_after_submit));
+    }
+    setShowOnlineModal(true);
+  };
+
+  const handleSaveOnlineSettings = async (enable: boolean) => {
+    setIsSavingOnline(true);
+    try {
+      const { data, error } = await supabase.rpc('publish_online_exam', {
+        p_exam_id: currentExam.id,
+        p_is_online: enable,
+        p_time_limit: onlineTimeLimit,
+        p_show_answers: showAnswersAfterSubmit
+      });
+      if (error || !data?.ok) {
+        showToast(data?.error || error?.message || 'تعذر تحديث حالة الامتحان.', 'error');
+        return;
+      }
+      setOnlineEnabled(enable);
+      showToast(
+        enable
+          ? 'تم نشر الامتحان إلكترونياً! انسخ الرابط وأرسله لطلابك.'
+          : 'تم إيقاف الامتحان الإلكتروني.'
+      );
+    } finally {
+      setIsSavingOnline(false);
+    }
+  };
+
+  const handleCopyOnlineLink = async () => {
+    await navigator.clipboard.writeText(onlineUrl);
+    showToast('تم نسخ رابط الامتحان الإلكتروني!');
+  };
+
   const hasObjective = activeVariant.objectiveQuestions.length > 0;
   const hasEssay = activeVariant.essayQuestions.length > 0;
   const hasMcq = activeVariant.objectiveQuestions.some(
@@ -121,9 +184,9 @@ export function PreviewPage({
   };
 
   const handleDownloadWord = async (includeAnswerKey = false) => {
-    if (plan === 'free') {
+    if (!isPro) {
       const lockMsg =
-        'تحميل ملفات Word القابلة للتعديل بدون علامة مائية متاح في الباقة الشهرية وباقة الترم فقط.';
+        'تحميل ملفات Word القابلة للتعديل بدون علامة مائية متاح في الباقات المدفوعة فقط.';
       showToast(lockMsg, 'error');
       onUpgradeRequest(lockMsg);
       return;
@@ -145,7 +208,6 @@ export function PreviewPage({
       <div className="max-w-5xl mx-auto space-y-5">
         <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs flex flex-wrap items-center justify-between gap-3 print:hidden">
           <div className="flex flex-wrap items-center gap-2">
-            {/* قائمة اختيار الامتحان السابق + زر الحذف */}
             <div className="flex items-center gap-1.5">
               {exams.length > 1 ? (
                 <select
@@ -197,6 +259,23 @@ export function PreviewPage({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={handleOpenOnlineModal}
+              className={`px-4 py-2 rounded-xl font-black text-xs shadow-2xs flex items-center gap-1.5 cursor-pointer transition-all ${
+                !isPro
+                  ? 'bg-slate-100 hover:bg-amber-50 text-slate-600 border border-slate-300'
+                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+              }`}
+            >
+              {!isPro ? (
+                <Lock className="w-3.5 h-3.5 text-amber-600" />
+              ) : (
+                <Globe className="w-4 h-4" />
+              )}
+              <span>نشر إلكتروني للطلاب</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowAnswerKey(!showAnswerKey)}
               className={`px-3 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
                 showAnswerKey
@@ -212,12 +291,12 @@ export function PreviewPage({
               onClick={() => handleDownloadWord(false)}
               disabled={isExportingDocx}
               className={`px-4 py-2 rounded-xl font-black text-xs shadow-2xs flex items-center gap-1.5 cursor-pointer transition-all ${
-                plan === 'free'
+                !isPro
                   ? 'bg-slate-100 hover:bg-amber-50 text-slate-600 border border-slate-300'
                   : 'bg-[#10B981] hover:bg-emerald-500 text-slate-950'
               }`}
             >
-              {plan === 'free' ? (
+              {!isPro ? (
                 <Lock className="w-3.5 h-3.5 text-amber-600" />
               ) : (
                 <Download className="w-4 h-4" />
@@ -241,12 +320,12 @@ export function PreviewPage({
               type="button"
               onClick={() => handleDownloadWord(true)}
               className={`px-3.5 py-2 rounded-xl font-bold text-xs flex items-center gap-1.5 cursor-pointer border transition-all ${
-                plan === 'free'
+                !isPro
                   ? 'bg-slate-100 hover:bg-amber-50 text-slate-600 border-slate-300'
                   : 'bg-blue-50 hover:bg-blue-100 text-[#1E3A8A] border-blue-200'
               }`}
             >
-              {plan === 'free' ? (
+              {!isPro ? (
                 <Lock className="w-3.5 h-3.5 text-amber-600" />
               ) : (
                 <FileText className="w-3.5 h-3.5 text-[#1E3A8A]" />
@@ -272,6 +351,107 @@ export function PreviewPage({
             </button>
           </div>
         </div>
+
+        {/* نافذة إعدادات النشر الإلكتروني */}
+        {showOnlineModal && (
+          <div
+            onClick={() => setShowOnlineModal(false)}
+            className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 print:hidden"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl max-w-md w-full p-6 border border-slate-200 shadow-2xl space-y-4"
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <Globe className="w-5 h-5 text-[#10B981]" />
+                  <h3 className="font-black text-base text-[#1E3A8A]">الامتحان الإلكتروني للطلاب</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowOnlineModal(false)}
+                  className="p-1.5 rounded-lg bg-slate-100 text-slate-600 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  مدة الامتحان بالدقائق (0 = بدون مؤقت)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={240}
+                  value={onlineTimeLimit}
+                  onChange={(e) => setOnlineTimeLimit(Number(e.target.value))}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold focus:border-[#1E3A8A] focus:outline-none"
+                />
+              </div>
+
+              <label className="flex items-center gap-2.5 text-xs font-bold text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showAnswersAfterSubmit}
+                  onChange={(e) => setShowAnswersAfterSubmit(e.target.checked)}
+                  className="w-4 h-4 accent-[#10B981]"
+                />
+                <span>إظهار الإجابات الصحيحة للطالب بعد التسليم</span>
+              </label>
+
+              {onlineEnabled && (
+                <div className="space-y-2 bg-emerald-50 border border-emerald-200 rounded-xl p-3">
+                  <div className="text-[11px] font-black text-emerald-900">
+                    رابط الامتحان (مُفعّل حالياً):
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      readOnly
+                      dir="ltr"
+                      value={onlineUrl}
+                      className="flex-1 px-2.5 py-2 rounded-lg bg-white border border-emerald-200 text-[11px] font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleCopyOnlineLink}
+                      className="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>نسخ</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isSavingOnline}
+                  onClick={() => handleSaveOnlineSettings(true)}
+                  className="flex-1 py-3 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-xs cursor-pointer disabled:opacity-60"
+                >
+                  {isSavingOnline
+                    ? 'جاري الحفظ...'
+                    : onlineEnabled
+                    ? 'حفظ التعديلات'
+                    : 'تفعيل ونشر الامتحان'}
+                </button>
+                {onlineEnabled && (
+                  <button
+                    type="button"
+                    disabled={isSavingOnline}
+                    onClick={() => handleSaveOnlineSettings(false)}
+                    className="px-4 py-3 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 font-black text-xs cursor-pointer"
+                  >
+                    إيقاف
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* نافذة تأكيد حذف الامتحان */}
         {showDeleteConfirm && (
@@ -438,9 +618,9 @@ export function PreviewPage({
             </div>
           )}
 
-          {plan === 'free' && (
+          {!isPro && (
             <div className="text-center text-[11px] text-slate-400 font-bold pt-4 border-t border-slate-200">
-              تم الإعداد بواسطة منصة مُعِين - Mu'een AI
+              تم الإعداد بواسطة منصة مُعِين - Mu&apos;een AI
             </div>
           )}
         </div>
