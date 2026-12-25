@@ -8,6 +8,7 @@ import {
   FileSpreadsheet,
   GraduationCap,
   KeyRound,
+  Lock,
   LogOut,
   Menu,
   Printer,
@@ -35,6 +36,7 @@ import QuestionBankPage from './pages/QuestionBankPage';
 import { CenterBadge } from './components/CenterBadge';
 import { CheckoutModal } from './components/CheckoutModal';
 import { AdminActivationModal } from './components/AdminActivationModal';
+import { ProFeatureLock } from './components/ProFeatureLock';
 
 type ViewName =
   | 'landing'
@@ -203,6 +205,7 @@ function MueenShell() {
   };
 
   const plan = teacher?.plan || 'free';
+  const isPro = Boolean(teacher && plan !== 'free');
   const limits = PLAN_LIMITS[plan] || PLAN_LIMITS.free;
   const maxAllowed = teacher?.examsLimit || limits.maxExams;
   const createdCount = teacher?.examsCreatedCount || 0;
@@ -324,16 +327,17 @@ function MueenShell() {
     label: string;
     icon: any;
     isPublic?: boolean;
+    proOnly?: boolean;
   }> = [
     { id: 'students', label: 'الطلاب والأكواد', icon: Users },
-    { id: 'attendance', label: 'الحضور والسلوك', icon: Calendar },
+    { id: 'attendance', label: 'الحضور والسلوك', icon: Calendar, proOnly: true },
     { id: 'question-bank', label: 'بنك الأسئلة', icon: BookMarked },
     { id: 'generator', label: 'مولّد الامتحانات', icon: Sparkles },
     { id: 'preview', label: 'المعاينة والطباعة', icon: Printer },
     { id: 'grading', label: 'التصحيح الذكي', icon: QrCode },
     { id: 'results', label: 'كشف الدرجات', icon: FileSpreadsheet },
     { id: 'branding', label: 'هوية المدرس', icon: UserCheck },
-    { id: 'parent', label: 'بوابة ولي الأمر', icon: BookOpen, isPublic: true }
+    { id: 'parent', label: 'بوابة ولي الأمر', icon: BookOpen, isPublic: true, proOnly: true }
   ];
 
   return (
@@ -379,6 +383,7 @@ function MueenShell() {
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = view === item.id;
+              const showLock = Boolean(item.proOnly && teacher && !isPro);
               return (
                 <button
                   type="button"
@@ -394,6 +399,7 @@ function MueenShell() {
                 >
                   <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#10B981]' : 'text-[#1E3A8A]'}`} />
                   <span>{item.label}</span>
+                  {showLock && <Lock className="w-3 h-3 text-amber-500 shrink-0" />}
                 </button>
               );
             })}
@@ -460,22 +466,26 @@ function MueenShell() {
 
         {mobileMenuOpen && (
           <div className="xl:hidden bg-white border-t border-slate-200 p-4 space-y-2">
-            {navItems.map((item) => (
-              <button
-                type="button"
-                key={item.id}
-                onClick={() =>
-                  item.isPublic ? goToView(item.id) : navigateProtected(item.id)
-                }
-                className={`w-full text-right px-4 py-2.5 rounded-xl text-xs font-extrabold block ${
-                  view === item.id
-                    ? 'bg-blue-50 text-[#1E3A8A]'
-                    : 'text-slate-800 hover:bg-slate-100'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+            {navItems.map((item) => {
+              const showLock = Boolean(item.proOnly && teacher && !isPro);
+              return (
+                <button
+                  type="button"
+                  key={item.id}
+                  onClick={() =>
+                    item.isPublic ? goToView(item.id) : navigateProtected(item.id)
+                  }
+                  className={`w-full text-right px-4 py-2.5 rounded-xl text-xs font-extrabold flex items-center justify-between ${
+                    view === item.id
+                      ? 'bg-blue-50 text-[#1E3A8A]'
+                      : 'text-slate-800 hover:bg-slate-100'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {showLock && <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />}
+                </button>
+              );
+            })}
 
             {teacher ? (
               <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
@@ -563,11 +573,20 @@ function MueenShell() {
         )}
 
         {view === 'attendance' && teacher && (
-          <AttendancePage
-            teacherId={teacher.id}
-            center={center}
-            onBack={handleGoBack}
-          />
+          isPro ? (
+            <AttendancePage
+              teacherId={teacher.id}
+              center={center}
+              onBack={handleGoBack}
+            />
+          ) : (
+            <ProFeatureLock
+              featureName="نظام الحضور والسلوك"
+              description="سجّل حضور وغياب طلابك بالكود وأرسل تقارير واتساب لأولياء الأمور عند الترقية لأي باقة مدفوعة."
+              onUpgrade={() => handleUpgradeRequest('لفتح نظام الحضور والسلوك')}
+              onBack={handleGoBack}
+            />
+          )
         )}
 
         {view === 'question-bank' && teacher && (
@@ -579,7 +598,16 @@ function MueenShell() {
         )}
 
         {view === 'parent' && (
-          <ParentPortalPage onBack={handleGoBack} />
+          teacher && !isPro ? (
+            <ProFeatureLock
+              featureName="بوابة متابعة ولي الأمر"
+              description="أتح لأولياء الأمور متابعة حضور ودرجات أبنائهم لحظة بلحظة بالكود ورقم الهاتف عند الاشتراك في الباقات المدفوعة."
+              onUpgrade={() => handleUpgradeRequest('لفتح بوابة متابعة ولي الأمر')}
+              onBack={handleGoBack}
+            />
+          ) : (
+            <ParentPortalPage onBack={handleGoBack} />
+          )
         )}
 
         {view === 'generator' && (
