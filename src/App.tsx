@@ -329,7 +329,7 @@ function MueenShell() {
     isPublic?: boolean;
     proOnly?: boolean;
   }> = [
-    { id: 'students', label: 'الطلاب والأكواد', icon: Users },
+    { id: 'students', label: 'الطلاب والأكواد', icon: Users, proOnly: true },
     { id: 'attendance', label: 'الحضور والسلوك', icon: Calendar, proOnly: true },
     { id: 'question-bank', label: 'بنك الأسئلة', icon: BookMarked },
     { id: 'generator', label: 'مولّد الامتحانات', icon: Sparkles },
@@ -565,11 +565,20 @@ function MueenShell() {
         )}
 
         {view === 'students' && teacher && (
-          <StudentsPage
-            teacherId={teacher.id}
-            center={center}
-            onBack={handleGoBack}
-          />
+          isPro ? (
+            <StudentsPage
+              teacherId={teacher.id}
+              center={center}
+              onBack={handleGoBack}
+            />
+          ) : (
+            <ProFeatureLock
+              featureName="إدارة الطلاب والأكواد"
+              description="استورد كشوف الطلاب من Excel وأنشئ أكواداً فريدة وكروت QR جاهزة للطباعة عند الترقية لأي باقة مدفوعة."
+              onUpgrade={() => handleUpgradeRequest('لفتح إدارة الطلاب والأكواد')}
+              onBack={handleGoBack}
+            />
+          )
         )}
 
         {view === 'attendance' && teacher && (
