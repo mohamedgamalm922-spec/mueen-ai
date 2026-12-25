@@ -212,12 +212,18 @@ function MueenShell() {
     return <OnlineExamPage examId={onlineExamId} />;
   }
 
-  const plan = teacher?.plan || 'free';
-  const isPro = Boolean(teacher && plan !== 'free');
-  const limits = PLAN_LIMITS[plan] || PLAN_LIMITS.free;
-  const maxAllowed = teacher?.examsLimit || limits.maxExams;
+  const rawPlan = teacher?.plan || 'free';
+  const isPlanExpired = Boolean(
+    rawPlan !== 'free' &&
+      teacher?.planExpiresAt &&
+      new Date(teacher.planExpiresAt).getTime() <= Date.now()
+  );
+  const isPro = Boolean(teacher && rawPlan !== 'free' && !isPlanExpired);
+  const effectivePlan = isPro ? rawPlan : 'free';
+  const limits = PLAN_LIMITS[effectivePlan] || PLAN_LIMITS.free;
+  const maxAllowed = isPro ? teacher?.examsLimit || limits.maxExams : limits.maxExams;
   const createdCount = teacher?.examsCreatedCount || 0;
-  const remainingExams = Math.max(0, maxAllowed - createdCount);
+  const remainingExams = isPlanExpired ? 0 : Math.max(0, maxAllowed - createdCount);
 
   if (isLoading) {
     return (
@@ -418,10 +424,20 @@ function MueenShell() {
               <>
                 <button
                   type="button"
-                  onClick={() => handleUpgradeRequest()}
-                  className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-xs font-extrabold cursor-pointer whitespace-nowrap"
+                  onClick={() =>
+                    handleUpgradeRequest(
+                      isPlanExpired ? 'انتهت مدة باقتك الحالية. جدّد الاشتراك لإعادة فتح جميع المميزات.' : undefined
+                    )
+                  }
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold cursor-pointer whitespace-nowrap ${
+                    isPlanExpired
+                      ? 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-800'
+                      : 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-900'
+                  }`}
                 >
-                  {limits.shortBadge} ({remainingExams}/{maxAllowed})
+                  {isPlanExpired
+                    ? 'انتهى الاشتراك — جدّد الآن'
+                    : `${limits.shortBadge} (${remainingExams}/${maxAllowed})`}
                 </button>
 
                 {teacher.isAdmin && (
@@ -501,11 +517,19 @@ function MueenShell() {
                   type="button"
                   onClick={() => {
                     setMobileMenuOpen(false);
-                    handleUpgradeRequest();
+                    handleUpgradeRequest(
+                      isPlanExpired ? 'انتهت مدة باقتك الحالية. جدّد الاشتراك لإعادة فتح جميع المميزات.' : undefined
+                    );
                   }}
-                  className="flex-1 py-2.5 rounded-xl bg-emerald-50 text-emerald-900 text-xs font-black"
+                  className={`flex-1 py-2.5 rounded-xl text-xs font-black ${
+                    isPlanExpired
+                      ? 'bg-rose-50 text-rose-800'
+                      : 'bg-emerald-50 text-emerald-900'
+                  }`}
                 >
-                  الباقة: {limits.shortBadge} ({remainingExams}/{maxAllowed})
+                  {isPlanExpired
+                    ? 'انتهى الاشتراك — جدّد الآن'
+                    : `الباقة: ${limits.shortBadge} (${remainingExams}/${maxAllowed})`}
                 </button>
                 {teacher.isAdmin && (
                   <button
@@ -582,8 +606,16 @@ function MueenShell() {
           ) : (
             <ProFeatureLock
               featureName="إدارة الطلاب والأكواد"
-              description="استورد كشوف الطلاب من Excel وأنشئ أكواداً فريدة وكروت QR جاهزة للطباعة عند الترقية لأي باقة مدفوعة."
-              onUpgrade={() => handleUpgradeRequest('لفتح إدارة الطلاب والأكواد')}
+              description={
+                isPlanExpired
+                  ? 'انتهت مدة اشتراكك الشهري. جدّد الباقة لإعادة فتح إدارة الطلاب والأكواد وجميع المميزات.'
+                  : 'استورد كشوف الطلاب من Excel وأنشئ أكواداً فريدة وكروت QR جاهزة للطباعة عند الترقية لأي باقة مدفوعة.'
+              }
+              onUpgrade={() =>
+                handleUpgradeRequest(
+                  isPlanExpired ? 'انتهى اشتراكك — جدّد لإعادة فتح إدارة الطلاب والأكواد' : 'لفتح إدارة الطلاب والأكواد'
+                )
+              }
               onBack={handleGoBack}
             />
           )
@@ -599,8 +631,16 @@ function MueenShell() {
           ) : (
             <ProFeatureLock
               featureName="نظام الحضور والسلوك"
-              description="سجّل حضور وغياب طلابك بالكود وأرسل تقارير واتساب لأولياء الأمور عند الترقية لأي باقة مدفوعة."
-              onUpgrade={() => handleUpgradeRequest('لفتح نظام الحضور والسلوك')}
+              description={
+                isPlanExpired
+                  ? 'انتهت مدة اشتراكك الشهري. جدّد الباقة لإعادة فتح تسجيل الحضور والسلوك وجميع المميزات.'
+                  : 'سجّل حضور وغياب طلابك بالكود وأرسل تقارير واتساب لأولياء الأمور عند الترقية لأي باقة مدفوعة.'
+              }
+              onUpgrade={() =>
+                handleUpgradeRequest(
+                  isPlanExpired ? 'انتهى اشتراكك — جدّد لإعادة فتح نظام الحضور والسلوك' : 'لفتح نظام الحضور والسلوك'
+                )
+              }
               onBack={handleGoBack}
             />
           )
@@ -618,8 +658,16 @@ function MueenShell() {
           teacher && !isPro ? (
             <ProFeatureLock
               featureName="بوابة متابعة ولي الأمر"
-              description="أتح لأولياء الأمور متابعة حضور ودرجات أبنائهم لحظة بلحظة بالكود ورقم الهاتف عند الاشتراك في الباقات المدفوعة."
-              onUpgrade={() => handleUpgradeRequest('لفتح بوابة متابعة ولي الأمر')}
+              description={
+                isPlanExpired
+                  ? 'انتهت مدة اشتراكك الشهري. جدّد الباقة لإعادة فتح بوابة متابعة ولي الأمر.'
+                  : 'أتح لأولياء الأمور متابعة حضور ودرجات أبنائهم لحظة بلحظة بالكود ورقم الهاتف عند الاشتراك في الباقات المدفوعة.'
+              }
+              onUpgrade={() =>
+                handleUpgradeRequest(
+                  isPlanExpired ? 'انتهى اشتراكك — جدّد لإعادة فتح بوابة ولي الأمر' : 'لفتح بوابة متابعة ولي الأمر'
+                )
+              }
               onBack={handleGoBack}
             />
           ) : (

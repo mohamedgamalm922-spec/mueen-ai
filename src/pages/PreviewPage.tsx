@@ -38,8 +38,13 @@ export function PreviewPage({
   showToast
 }: PreviewPageProps) {
   const { teacher, exams, deleteExam } = useAuth();
-  const plan = teacher?.plan || 'free';
-  const isPro = plan !== 'free';
+  const rawPlan = teacher?.plan || 'free';
+  const isPlanExpired = Boolean(
+    rawPlan !== 'free' &&
+      teacher?.planExpiresAt &&
+      new Date(teacher.planExpiresAt).getTime() <= Date.now()
+  );
+  const isPro = Boolean(teacher && rawPlan !== 'free' && !isPlanExpired);
   const currentExam = exams.find((e) => e.id === selectedExamId) || exams[0] || null;
 
   const [previewModel, setPreviewModel] = useState('أ');
@@ -92,8 +97,9 @@ export function PreviewPage({
 
   const handleOpenOnlineModal = async () => {
     if (!isPro) {
-      const lockMsg =
-        'ميزة إرسال الامتحان الإلكتروني للطلاب وظهور النتيجة فوراً متاحة في الباقات المدفوعة (Pro) فقط.';
+      const lockMsg = isPlanExpired
+        ? 'انتهت مدة اشتراكك الشهري. جدّد الباقة لإعادة تفعيل الامتحان الإلكتروني للطلاب.'
+        : 'ميزة إرسال الامتحان الإلكتروني للطلاب وظهور النتيجة فوراً متاحة في الباقات المدفوعة (Pro) فقط.';
       showToast(lockMsg, 'error');
       onUpgradeRequest(lockMsg);
       return;
@@ -185,8 +191,9 @@ export function PreviewPage({
 
   const handleDownloadWord = async (includeAnswerKey = false) => {
     if (!isPro) {
-      const lockMsg =
-        'تحميل ملفات Word القابلة للتعديل بدون علامة مائية متاح في الباقات المدفوعة فقط.';
+      const lockMsg = isPlanExpired
+        ? 'انتهت مدة اشتراكك الشهري. جدّد الباقة لإعادة فتح تحميل ملفات Word.'
+        : 'تحميل ملفات Word القابلة للتعديل بدون علامة مائية متاح في الباقات المدفوعة فقط.';
       showToast(lockMsg, 'error');
       onUpgradeRequest(lockMsg);
       return;
