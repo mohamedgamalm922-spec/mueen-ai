@@ -17,6 +17,20 @@ interface AuthPageProps {
   showToast: (msg: string, type?: 'success' | 'error') => void;
 }
 
+function formatAuthError(message: string): string {
+  const lower = message.toLowerCase();
+  if (lower.includes('rate limit') || lower.includes('over_email_send_rate_limit')) {
+    return 'تم تجاوز الحد المسموح لإرسال الرسائل حالياً، يرجى المحاولة بعد قليل.';
+  }
+  if (lower.includes('already registered')) {
+    return 'هذا البريد الإلكتروني مسجّل بالفعل! انتقل إلى تبويب "تسجيل الدخول".';
+  }
+  if (lower.includes('invalid login credentials')) {
+    return 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
+  }
+  return message;
+}
+
 export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
   const { refreshCloudData } = useAuth();
   const [authMode, setAuthMode] = useState<'register' | 'login' | 'forgot'>('register');
@@ -39,7 +53,9 @@ export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
         options: { emailRedirectTo: window.location.origin }
       });
       if (error) {
-        showToast(error.message, 'error');
+        const msg = formatAuthError(error.message);
+        setAuthError(msg);
+        showToast(msg, 'error');
       } else {
         showToast('تم إعادة إرسال رابط التأكيد إلى بريدك الإلكتروني!');
       }
@@ -67,8 +83,9 @@ export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
       });
 
       if (error) {
-        setAuthError(error.message);
-        showToast(error.message, 'error');
+        const msg = formatAuthError(error.message);
+        setAuthError(msg);
+        showToast(msg, 'error');
         return;
       }
 
@@ -123,9 +140,7 @@ export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
         });
 
         if (error) {
-          const msg = error.message.includes('already registered')
-            ? 'هذا البريد الإلكتروني مسجّل بالفعل! انتقل إلى تبويب "تسجيل الدخول".'
-            : error.message;
+          const msg = formatAuthError(error.message);
           setAuthError(msg);
           showToast(msg, 'error');
           return;
@@ -159,7 +174,7 @@ export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
           showToast(msg, 'error');
           return;
         }
-        const msg = 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
+        const msg = formatAuthError(error.message);
         setAuthError(msg);
         showToast(msg, 'error');
         return;
@@ -387,7 +402,7 @@ export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1">
-                البريد الإلكتروني الحقيقي *
+                البريد الإلكتروني *
               </label>
               <input
                 type="email"
@@ -441,7 +456,7 @@ export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
                 {isLoading
                   ? 'جاري المعالجة...'
                   : authMode === 'register'
-                  ? 'إنشاء الحساب وإرسال رابط التأكيد'
+                  ? 'إنشاء الحساب والدخول فوراً'
                   : 'تسجيل الدخول'}
               </span>
             </button>
