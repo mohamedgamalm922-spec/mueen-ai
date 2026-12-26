@@ -7,6 +7,7 @@ import {
   Keyboard,
   Lock,
   QrCode,
+  RefreshCw,
   Sparkles,
   Trash2,
   Upload,
@@ -14,6 +15,8 @@ import {
   Users
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { fetchStudents } from '../services/mueenApi';
+import type { Student } from '../types';
 import {
   downloadStudentsTemplateExcel,
   ImportedStudentRecord,
@@ -27,6 +30,14 @@ interface GradingPageProps {
   onOpenResults: () => void;
   onUpgradeRequest: (reason?: string) => void;
   showToast: (msg: string, type?: 'success' | 'error') => void;
+}
+
+interface UnifiedStudentRecord {
+  name: string;
+  parentPhone: string;
+  studentCode?: string;
+  groupName?: string;
+  source: 'cloud' | 'excel';
 }
 
 export function GradingPage({
@@ -48,12 +59,18 @@ export function GradingPage({
 
   const [modelLetter, setModelLetter] = useState('أ');
   const [studentName, setStudentName] = useState('');
+  const [selectedStudentCode, setSelectedStudentCode] = useState('');
   const [parentPhone, setParentPhone] = useState('');
+  const [selectedGroup, setSelectedGroup] = useState('all');
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [essayScoreInput, setEssayScoreInput] = useState<number>(0);
   const [isSaving, setIsSaving] = useState(false);
 
-  // قائمة الطلاب المستوردة من Excel (محفوظة للمعلم)
+  // طلاب قاعدة البيانات (صفحة إدارة الطلاب والأكواد)
+  const [cloudStudents, setCloudStudents] = useState<Student[]>([]);
+  const [loadingCloudStudents, setLoadingCloudStudents] = useState(false);
+
+  // قائمة الطلاب المستوردة من Excel (احتياطية / إضافية)
   const [studentRoster, setStudentRoster] = useState<ImportedStudentRecord[]>(() => {
     try {
       const saved = localStorage.getItem(`mueen_student_roster_${teacher?.id || 'default'}`);
@@ -72,6 +89,64 @@ export function GradingPage({
       setStudentRoster([]);
     }
   }, [rosterStorageKey]);
+
+  const loadCloudStudents = useCallback(async () => {
+    if (!teacher?.id) return;
+    try {
+      setLoadingCloudStudents(true);
+      const data = await fetchStudents(teacher.id, null);
+      setCloudStudents(Array.isArray(data) ? data : []);
+    } catch {
+      // نتجاهل الخطأ بصمت ونعتمد على القائمة المحلية إن وجدت
+    } finally {
+      setLoadingCloudStudents(false);
+    }
+  }, [teacher?.id]);
+
+  useEffect(() => {
+    loadCloudStudents();
+  }, [loadCloudStudents]);
+
+  // دمج طلاب القاعدة (الأكواد) مع أي طلاب مستوردين من Excel بدون تكرار
+  const unifiedStudents = useMemo<UnifiedStudentRecord[]>(() => {
+    const map = new Map<string, UnifiedStudentRecord>();
+
+    cloudStudents.forEach((st) => {
+      const cleanName = (st.full_name || '').trim();
+      if (!cleanName) return;
+      map.set(cleanName.toLowerCase(), {
+        name: cleanName,
+        parentPhone: (st.parent_phone || '').trim(),
+        studentCode: (st.student_code || '').trim(),
+        groupName: (st.group_name || '').trim(),
+        source: 'cloud'
+      });
+    });
+
+    studentRoster.forEach((st) => {
+      const cleanName = (st.name || '').trim();
+      if (!cleanName) return;
+      const key = cleanName.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, {
+          name: cleanName,
+          parentPhone: (st.parentPhone || '').trim(),
+          source: 'excel'
+        });
+      }
+    });
+
+    return Array.from(map.values());
+  }, [cloudStudents, studentRoster]);
+
+  // قائمة المجموعات المتاحة
+  const groups = useMemo(() => {
+    const set = new Set<string>();
+    unifiedStudents.forEach((s) => {
+      if (s.groupName) set.add(s.groupName);
+    });
+    return Array.from(set);
+  }, [unifiedStudents]);
 
   // إغلاق قائمة الطلاب المنسدلة عند الضغط خارجها
   useEffect(() => {
@@ -112,16 +187,40 @@ export function GradingPage({
     [examSubmissions]
   );
 
+  const gradedStudentCodes = useMemo(
+    () =>
+      new Set(
+        examSubmissions
+          .map((s) => String((s as any).studentCode || '').trim().toUpperCase())
+          .filter(Boolean)
+      ),
+    [examSubmissions]
+  );
+
+  const isStudentGraded = useCallback(
+    (st: UnifiedStudentRecord) => {
+      if (st.studentCode && gradedStudentCodes.has(st.studentCode.toUpperCase())) return true;
+      return gradedStudentNames.has(st.name.trim());
+    },
+    [gradedStudentCodes, gradedStudentNames]
+  );
+
+  const groupFilteredStudents = useMemo(() => {
+    if (selectedGroup === 'all') return unifiedStudents;
+    return unifiedStudents.filter((st) => st.groupName === selectedGroup);
+  }, [unifiedStudents, selectedGroup]);
+
   const filteredRoster = useMemo(() => {
-    if (!isPro || studentRoster.length === 0) return [];
+    if (groupFilteredStudents.length === 0) return [];
     const q = studentName.trim().toLowerCase();
-    if (!q) return studentRoster;
-    return studentRoster.filter(
+    if (!q) return groupFilteredStudents;
+    return groupFilteredStudents.filter(
       (st) =>
         st.name.toLowerCase().includes(q) ||
+        (st.studentCode && st.studentCode.toLowerCase().includes(q)) ||
         (st.parentPhone && st.parentPhone.includes(q))
     );
-  }, [isPro, studentRoster, studentName]);
+  }, [groupFilteredStudents, studentName]);
 
   const handleSelectOption = useCallback((qIdx: number, optIdx: number) => {
     setAnswers((prev) => ({ ...prev, [qIdx]: optIdx }));
@@ -190,7 +289,6 @@ export function GradingPage({
         return;
       }
 
-      // دمج القائمة الجديدة مع القائمة المحفوظة وتحديث الأرقام دون تكرار الأسماء
       const mergedMap = new Map<string, ImportedStudentRecord>();
       studentRoster.forEach((st) => mergedMap.set(st.name, st));
       imported.forEach((st) => {
@@ -204,7 +302,7 @@ export function GradingPage({
       const updatedRoster = Array.from(mergedMap.values());
       setStudentRoster(updatedRoster);
       localStorage.setItem(rosterStorageKey, JSON.stringify(updatedRoster));
-      showToast(`تم استيراد ${imported.length} طالب بنجاح! اكتب أول حرف من اسم الطالب للاختيار الفوري.`);
+      showToast(`تم استيراد ${imported.length} طالب بنجاح! اكتب أول حرف أو الكود للاختيار الفوري.`);
       setShowStudentDropdown(true);
     } catch {
       showToast('تعذر قراءة ملف Excel. تأكد أن الملف بصيغة .xlsx أو .xls أو .csv.', 'error');
@@ -214,13 +312,32 @@ export function GradingPage({
   const handleClearRoster = () => {
     setStudentRoster([]);
     localStorage.removeItem(rosterStorageKey);
-    showToast('تم مسح قائمة الطلاب المحفوظة.');
+    showToast('تم مسح قائمة Excel المحلية (طلاب الأكواد السحابية لم يُحذفوا).');
   };
 
-  const handlePickStudentFromRoster = (student: ImportedStudentRecord) => {
+  const handlePickStudent = (student: UnifiedStudentRecord) => {
     setStudentName(student.name);
+    setSelectedStudentCode(student.studentCode || '');
     setParentPhone(student.parentPhone || '');
     setShowStudentDropdown(false);
+  };
+
+  const handleStudentInputChange = (val: string) => {
+    setStudentName(val);
+    const trimmed = val.trim().toLowerCase();
+    // إذا كتب المدرس الكود بالضبط (مثل ST-1001) يتم جلب بيانات الطالب تلقائياً
+    const exactCodeMatch = unifiedStudents.find(
+      (st) => st.studentCode && st.studentCode.toLowerCase() === trimmed
+    );
+    if (exactCodeMatch) {
+      setStudentName(exactCodeMatch.name);
+      setSelectedStudentCode(exactCodeMatch.studentCode || '');
+      setParentPhone(exactCodeMatch.parentPhone || '');
+      setShowStudentDropdown(false);
+      return;
+    }
+    setSelectedStudentCode('');
+    if (unifiedStudents.length > 0) setShowStudentDropdown(true);
   };
 
   if (!currentExam || !activeVariant) {
@@ -264,7 +381,7 @@ export function GradingPage({
   const handleSaveStudentResult = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!studentName.trim()) {
-      showToast('يرجى إدخال اسم الطالب أولاً.', 'error');
+      showToast('يرجى إدخال اسم الطالب أو كوده أولاً.', 'error');
       return;
     }
 
@@ -283,43 +400,57 @@ export function GradingPage({
         Math.min(activeVariant.totalEssayPoints, Number(essayScoreInput) || 0)
       );
 
+      // التأكد من ربط الكود حتى لو كتب المدرس الاسم يدوياً
+      const matchedStudent = unifiedStudents.find(
+        (st) =>
+          (selectedStudentCode && st.studentCode === selectedStudentCode) ||
+          st.name.toLowerCase() === studentName.trim().toLowerCase()
+      );
+      const finalStudentCode = selectedStudentCode || matchedStudent?.studentCode || '';
+      const finalStudentName = matchedStudent?.name || studentName.trim();
+
       const ok = await addSubmission({
         examId: currentExam.id,
-        studentName: studentName.trim(),
-        parentPhone: parentPhone.trim(),
+        studentName: finalStudentName,
+        ...(finalStudentCode ? { studentCode: finalStudentCode } : {}),
+        parentPhone: parentPhone.trim() || matchedStudent?.parentPhone || '',
         modelLetter: activeVariant.modelLetter,
         objectiveScore: liveObjectiveScore,
         maxObjectiveScore: activeVariant.totalObjectivePoints,
         essayScore: safeEssay,
         maxEssayScore: activeVariant.totalEssayPoints,
         weakTopics: liveWeakTopics
-      });
+      } as any);
 
       if (ok) {
-        // حفظ الطالب الجديد تلقائياً في القائمة للمشتركين في Pro لسهولة استخدامه في الامتحانات القادمة
-        if (isPro) {
-          const trimmedName = studentName.trim();
-          const trimmedPhone = parentPhone.trim();
-          const exists = studentRoster.some((st) => st.name === trimmedName);
-          if (!exists) {
-            const nextRoster = [
-              ...studentRoster,
-              { name: trimmedName, parentPhone: trimmedPhone }
-            ];
-            setStudentRoster(nextRoster);
-            localStorage.setItem(rosterStorageKey, JSON.stringify(nextRoster));
-          }
-        }
-
         showToast(
-          `تم رصد درجة الطالب (${studentName.trim()}): ${
+          `تم رصد درجة ${finalStudentName}${finalStudentCode ? ` (${finalStudentCode})` : ''}: ${
             liveObjectiveScore + safeEssay
           } / ${activeVariant.totalObjectivePoints + activeVariant.totalEssayPoints}`
         );
-        setStudentName('');
-        setParentPhone('');
+
         setAnswers({});
         setEssayScoreInput(0);
+
+        // لو المدرس مختار مجموعة معينة، ينتقل تلقائياً للطالب التالي اللي لسه متصححش
+        if (selectedGroup !== 'all') {
+          const nextStudent = groupFilteredStudents.find(
+            (st) =>
+              st.name !== finalStudentName &&
+              st.studentCode !== finalStudentCode &&
+              !isStudentGraded(st)
+          );
+          if (nextStudent) {
+            setStudentName(nextStudent.name);
+            setSelectedStudentCode(nextStudent.studentCode || '');
+            setParentPhone(nextStudent.parentPhone || '');
+            return;
+          }
+        }
+
+        setStudentName('');
+        setSelectedStudentCode('');
+        setParentPhone('');
       } else {
         showToast('حدث خطأ أثناء حفظ درجة الطالب.', 'error');
       }
@@ -329,6 +460,7 @@ export function GradingPage({
   };
 
   const optLabels = ['أ', 'ب', 'ج', 'د'];
+  const gradedInGroupCount = groupFilteredStudents.filter((st) => isStudentGraded(st)).length;
 
   return (
     <div className="w-full px-4 sm:px-8 lg:px-14 py-8">
@@ -371,7 +503,7 @@ export function GradingPage({
           </div>
         </div>
 
-        {/* شريط استيراد قائمة الطلاب من Excel (ميزة Pro) */}
+        {/* شريط ربط طلاب الأكواد والمجموعات */}
         <div className="bg-gradient-to-l from-emerald-50/90 via-white to-blue-50/70 rounded-2xl p-4 border border-emerald-200/80 shadow-2xs flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-[#1E3A8A] text-amber-300 flex items-center justify-center shrink-0">
@@ -380,27 +512,35 @@ export function GradingPage({
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-black text-xs sm:text-sm text-[#1E3A8A]">
-                  قاعدة بيانات طلاب المعلم (تعبئة تلقائية)
+                  مربوط بقائمة الطلاب والأكواد
                 </span>
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-black text-[10px]">
-                  <Crown className="w-3 h-3 text-amber-600" />
-                  <span>PRO</span>
-                </span>
+                {cloudStudents.length > 0 && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 font-black text-[10px]">
+                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                    <span>{cloudStudents.length} طالب بأكواد</span>
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-slate-600 mt-0.5">
-                {isPro && studentRoster.length > 0 ? (
-                  <>
-                    تم تحميل <strong className="text-emerald-800">{studentRoster.length}</strong>{' '}
-                    طالب — ابدأ بكتابة اسم الطالب بالأسفل ليظهر رقمه تلقائياً.
-                  </>
-                ) : (
-                  'ارفع ملف Excel بأسماء طلابك وأرقام أولياء أمورهم مرة واحدة لتختارهم بضغطة زر.'
-                )}
+                {loadingCloudStudents
+                  ? 'جاري مزامنة الطلاب والأكواد...'
+                  : unifiedStudents.length > 0
+                  ? `إجمالي المتاح: ${unifiedStudents.length} طالب — ابحث بالكود (مثل ST-1001) أو اختر المجموعة.`
+                  : 'أضف طلابك من صفحة الطلاب والأكواد أو ارفع ملف Excel هنا.'}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={loadCloudStudents}
+              title="تحديث قائمة الطلاب"
+              className="p-2 rounded-xl bg-white hover:bg-blue-50 text-[#1E3A8A] border border-slate-300 cursor-pointer transition-colors"
+            >
+              <RefreshCw className={`w-4 h-4 ${loadingCloudStudents ? 'animate-spin' : ''}`} />
+            </button>
+
             <input
               ref={fileInputRef}
               type="file"
@@ -415,7 +555,7 @@ export function GradingPage({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#10B981] hover:bg-emerald-500 text-slate-950 font-black text-xs shadow-2xs cursor-pointer transition-colors"
             >
               {!isPro ? <Lock className="w-3.5 h-3.5" /> : <Upload className="w-3.5 h-3.5" />}
-              <span>استيراد طلاب من Excel</span>
+              <span>استيراد Excel</span>
             </button>
 
             <button
@@ -437,7 +577,7 @@ export function GradingPage({
               <button
                 type="button"
                 onClick={handleClearRoster}
-                title="مسح القائمة المحفوظة"
+                title="مسح قائمة Excel المحلية"
                 className="p-2 rounded-xl bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-slate-200 cursor-pointer transition-colors"
               >
                 <Trash2 className="w-4 h-4" />
@@ -450,121 +590,176 @@ export function GradingPage({
           onSubmit={handleSaveStudentResult}
           className="bg-white rounded-3xl border border-slate-200 shadow-md overflow-visible"
         >
-          <div className="bg-slate-50 border-b border-slate-200 p-5 rounded-t-3xl grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
-            <div ref={dropdownWrapperRef} className="sm:col-span-5 relative">
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-extrabold text-slate-700">
-                  اسم الطالب *
-                </label>
-                {isPro && studentRoster.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowStudentDropdown((prev) => !prev)}
-                    className="text-[11px] font-black text-[#1E3A8A] hover:underline flex items-center gap-0.5 cursor-pointer"
+          <div className="bg-slate-50 border-b border-slate-200 p-5 rounded-t-3xl space-y-4">
+            {/* صف اختيار المجموعة (إن وُجدت مجموعات) */}
+            {groups.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-2xl px-3.5 py-2.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-extrabold text-slate-700">تصفية بالمجموعة:</span>
+                  <select
+                    value={selectedGroup}
+                    onChange={(e) => {
+                      const g = e.target.value;
+                      setSelectedGroup(g);
+                      if (g !== 'all') {
+                        const firstUngraded = unifiedStudents.find(
+                          (st) => st.groupName === g && !isStudentGraded(st)
+                        );
+                        if (firstUngraded) {
+                          setStudentName(firstUngraded.name);
+                          setSelectedStudentCode(firstUngraded.studentCode || '');
+                          setParentPhone(firstUngraded.parentPhone || '');
+                        }
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-bold bg-slate-50 focus:border-[#1E3A8A] focus:outline-none"
                   >
-                    <span>اختر من القائمة ({studentRoster.length})</span>
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  </button>
+                    <option value="all">كل المجموعات ({unifiedStudents.length})</option>
+                    {groups.map((g) => (
+                      <option key={g} value={g}>
+                        {g} ({unifiedStudents.filter((s) => s.groupName === g).length})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {selectedGroup !== 'all' && (
+                  <span className="text-[11px] font-black text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                    تم رصد {gradedInGroupCount} من {groupFilteredStudents.length} في المجموعة
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
+              <div ref={dropdownWrapperRef} className="sm:col-span-5 relative">
+                <div className="flex items-center justify-between mb-1">
+                  <label className="flex items-center gap-1.5 text-xs font-extrabold text-slate-700">
+                    <span>الطالب أو الكود *</span>
+                    {selectedStudentCode && (
+                      <span
+                        dir="ltr"
+                        className="font-mono text-[10px] font-black px-2 py-0.5 rounded-md bg-blue-100 text-[#1E3A8A]"
+                      >
+                        {selectedStudentCode}
+                      </span>
+                    )}
+                  </label>
+                  {groupFilteredStudents.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowStudentDropdown((prev) => !prev)}
+                      className="text-[11px] font-black text-[#1E3A8A] hover:underline flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <span>اختر ({groupFilteredStudents.length})</span>
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <input
+                  type="text"
+                  required
+                  autoComplete="off"
+                  value={studentName}
+                  onFocus={() => {
+                    if (groupFilteredStudents.length > 0) setShowStudentDropdown(true);
+                  }}
+                  onChange={(e) => handleStudentInputChange(e.target.value)}
+                  placeholder={
+                    unifiedStudents.length > 0
+                      ? 'ابحث بالاسم أو الكود (ST-1001)...'
+                      : 'اكتب اسم الطالب ثلاثياً'
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold bg-white focus:border-[#1E3A8A] focus:outline-none"
+                />
+
+                {/* القائمة المنسدلة لطلاب القاعدة وExcel */}
+                {showStudentDropdown && filteredRoster.length > 0 && (
+                  <div className="absolute z-30 right-0 left-0 mt-1.5 max-h-64 overflow-y-auto bg-white rounded-2xl border border-slate-200 shadow-xl divide-y divide-slate-100">
+                    {filteredRoster.slice(0, 50).map((st, index) => {
+                      const alreadyGraded = isStudentGraded(st);
+                      return (
+                        <button
+                          type="button"
+                          key={`${st.studentCode || st.name}-${index}`}
+                          onClick={() => handlePickStudent(st)}
+                          className="w-full px-3.5 py-2.5 text-right hover:bg-blue-50 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="text-xs font-extrabold text-slate-900 truncate flex items-center gap-1.5">
+                              <span>{st.name}</span>
+                              {st.studentCode && (
+                                <span
+                                  dir="ltr"
+                                  className="font-mono text-[10px] font-black bg-slate-100 text-[#1E3A8A] px-1.5 py-0.5 rounded"
+                                >
+                                  {st.studentCode}
+                                </span>
+                              )}
+                              {alreadyGraded && (
+                                <span className="inline-flex items-center gap-0.5 text-[10px] font-black text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-md">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  <span>تم رصده</span>
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                              {st.groupName && <span>{st.groupName}</span>}
+                              {st.parentPhone && (
+                                <span dir="ltr" className="font-mono">
+                                  {st.parentPhone}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <span className="text-[11px] font-black text-[#1E3A8A] shrink-0">
+                            اختيار
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
 
-              <input
-                type="text"
-                required
-                autoComplete="off"
-                value={studentName}
-                onFocus={() => {
-                  if (isPro && studentRoster.length > 0) setShowStudentDropdown(true);
-                }}
-                onChange={(e) => {
-                  setStudentName(e.target.value);
-                  if (isPro && studentRoster.length > 0) setShowStudentDropdown(true);
-                }}
-                placeholder={
-                  isPro && studentRoster.length > 0
-                    ? 'اكتب أول حرفين أو اختر من القائمة...'
-                    : 'اكتب اسم الطالب ثلاثياً'
-                }
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-bold bg-white focus:border-[#1E3A8A] focus:outline-none"
-              />
+              <div className="sm:col-span-4">
+                <label className="block text-xs font-extrabold text-slate-700 mb-1">
+                  واتساب ولي الأمر (اختياري)
+                </label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={parentPhone}
+                  onChange={(e) => setParentPhone(e.target.value)}
+                  placeholder="010XXXXXXXX"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold text-left bg-white focus:border-[#1E3A8A] focus:outline-none"
+                />
+              </div>
 
-              {/* القائمة المنسدلة للإكمال التلقائي لطلاب المعلم */}
-              {isPro && showStudentDropdown && filteredRoster.length > 0 && (
-                <div className="absolute z-30 right-0 left-0 mt-1.5 max-h-60 overflow-y-auto bg-white rounded-2xl border border-slate-200 shadow-xl divide-y divide-slate-100">
-                  {filteredRoster.slice(0, 40).map((st, index) => {
-                    const alreadyGraded = gradedStudentNames.has(st.name);
-                    return (
-                      <button
-                        type="button"
-                        key={`${st.name}-${index}`}
-                        onClick={() => handlePickStudentFromRoster(st)}
-                        className="w-full px-3.5 py-2.5 text-right hover:bg-blue-50 flex items-center justify-between gap-2 transition-colors cursor-pointer"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-extrabold text-slate-900 truncate flex items-center gap-1.5">
-                            <span>{st.name}</span>
-                            {alreadyGraded && (
-                              <span className="inline-flex items-center gap-0.5 text-[10px] font-black text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-md">
-                                <CheckCircle2 className="w-3 h-3" />
-                                <span>تم رصده</span>
-                              </span>
-                            )}
-                          </div>
-                          {st.parentPhone && (
-                            <div
-                              dir="ltr"
-                              className="text-[11px] font-mono text-slate-500 text-right"
-                            >
-                              {st.parentPhone}
-                            </div>
-                          )}
-                        </div>
-                        <span className="text-[11px] font-black text-[#1E3A8A] shrink-0">
-                          اختيار
-                        </span>
-                      </button>
-                    );
-                  })}
+              <div className="sm:col-span-3">
+                <label className="block text-xs font-extrabold text-slate-700 mb-1">
+                  نموذج الورقة:
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {Object.keys(currentExam.variants).map((letter) => (
+                    <button
+                      type="button"
+                      key={letter}
+                      onClick={() => {
+                        setModelLetter(letter);
+                        setAnswers({});
+                      }}
+                      className={`py-2.5 rounded-xl font-black text-xs border transition-all cursor-pointer ${
+                        modelLetter === letter
+                          ? 'bg-[#1E3A8A] border-[#1E3A8A] text-white'
+                          : 'bg-white border-slate-300 text-slate-700'
+                      }`}
+                    >
+                      ({letter})
+                    </button>
+                  ))}
                 </div>
-              )}
-            </div>
-
-            <div className="sm:col-span-4">
-              <label className="block text-xs font-extrabold text-slate-700 mb-1">
-                واتساب ولي الأمر (اختياري)
-              </label>
-              <input
-                type="tel"
-                dir="ltr"
-                value={parentPhone}
-                onChange={(e) => setParentPhone(e.target.value)}
-                placeholder="010XXXXXXXX"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold text-left bg-white focus:border-[#1E3A8A] focus:outline-none"
-              />
-            </div>
-
-            <div className="sm:col-span-3">
-              <label className="block text-xs font-extrabold text-slate-700 mb-1">
-                نموذج الورقة:
-              </label>
-              <div className="grid grid-cols-3 gap-1.5">
-                {Object.keys(currentExam.variants).map((letter) => (
-                  <button
-                    type="button"
-                    key={letter}
-                    onClick={() => {
-                      setModelLetter(letter);
-                      setAnswers({});
-                    }}
-                    className={`py-2.5 rounded-xl font-black text-xs border transition-all cursor-pointer ${
-                      modelLetter === letter
-                        ? 'bg-[#1E3A8A] border-[#1E3A8A] text-white'
-                        : 'bg-white border-slate-300 text-slate-700'
-                    }`}
-                  >
-                    ({letter})
-                  </button>
-                ))}
               </div>
             </div>
           </div>

@@ -3,6 +3,10 @@ import { supabase } from '../lib/supabase';
 import type { Center, Exam, PlanType, Submission, TeacherProfile } from '../types';
 import { PLAN_LIMITS } from '../lib/variantBuilder';
 
+type SubmissionInput = Omit<Submission, 'id' | 'submittedAt'> & {
+  studentCode?: string | null;
+};
+
 interface AuthContextValue {
   teacher: TeacherProfile | null;
   center: Center | null;
@@ -15,7 +19,7 @@ interface AuthContextValue {
   updateTeacherProfile: (updates: Partial<TeacherProfile>) => Promise<boolean>;
   saveNewExam: (examData: Omit<Exam, 'id' | 'teacherId' | 'createdAt'>) => Promise<Exam | null>;
   deleteExam: (examId: string) => Promise<boolean>;
-  addSubmission: (subData: Omit<Submission, 'id' | 'submittedAt'>) => Promise<boolean>;
+  addSubmission: (subData: SubmissionInput) => Promise<boolean>;
   updateEssayScore: (subId: string, newScore: number) => Promise<void>;
   activatePlanCode: (code: string) => Promise<{ ok: boolean; message: string }>;
   signOut: () => Promise<void>;
@@ -86,7 +90,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [center, setCenter] = useState<Center | null>(initialCache?.center ?? null);
   const [exams, setExams] = useState<Exam[]>(initialCache?.exams ?? []);
   const [submissions, setSubmissions] = useState<Submission[]>(initialCache?.submissions ?? []);
-  // لو فيه كاش محفوظ، افتح المنصة فوراً من غير شاشة انتظار
   const [isLoading, setIsLoading] = useState(!initialCache);
   const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(() =>
     detectRecoveryFromUrl()
@@ -109,7 +112,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const cleanEmail = email.trim().toLowerCase();
 
       try {
-        // تنفيذ الطلبات الأساسية بالتوازي لتقليل زمن التحميل
         const [teacherRes, ownedCenterRes, memberCenterRes, examsRes] = await Promise.all([
           supabase.from('teachers').select('*').eq('id', userId).maybeSingle(),
           supabase.from('centers').select('*').eq('owner_id', userId).limit(1).maybeSingle(),
@@ -207,6 +209,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 examId: s.exam_id,
                 studentId: s.student_id || null,
                 centerId: s.center_id || null,
+                studentCode: s.student_code || '',
                 studentName: s.student_name,
                 parentPhone: s.parent_phone || '',
                 modelLetter: s.model_letter,
@@ -219,13 +222,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                   hour: '2-digit',
                   minute: '2-digit',
                 }),
-              }));
+              })) as Submission[];
             }
           }
           setSubmissions(mappedSubmissions);
         }
 
-        // تحديث الكاش المحلي بالبيانات الجديدة
         writeCache({
           userId,
           teacher: mappedTeacher,
@@ -288,7 +290,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      // تخطي INITIAL_SESSION لأن getSession فوق بتتولى أول تحميل بالفعل
       if (event === 'INITIAL_SESSION') return;
 
       if (session?.user) {
@@ -365,7 +366,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const nextExams = [created, ...exams];
     setExams(nextExams);
-    // تحديث عدّاد الامتحانات محلياً فوراً وتحديث الكاش بدون انتظار refresh كامل
     const updatedTeacher = {
       ...teacher,
       examsCreatedCount: (teacher.examsCreatedCount || 0) + 1,
@@ -410,15 +410,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return true;
   };
 
-  const addSubmission = async (
-    subData: Omit<Submission, 'id' | 'submittedAt'>
-  ): Promise<boolean> => {
+  const addSubmission = async (subData: SubmissionInput): Promise<boolean> => {
     if (!teacher) return false;
+
+    const cleanCode = subData.studentCode ? subData.studentCode.trim().toUpperCase() : null;
+    let resolvedStudentId = subData.studentId ?? null;
+
+    // ربط تلقائي بـ student_id في حالة تمرير studentCode فقط
+    if (!resolvedStudentId && cleanCode) {
+      const { data: matchedStudent } = await supabase
+        .from('students')
+        .select('id')
+        .eq('teacher_id', teacher.id)
+        .eq('student_code', cleanCode)
+        .maybeSingle();
+      if (matchedStudent?.id) {
+        resolvedStudentId = matchedStudent.id;
+      }
+    }
+
     const { data, error } = await supabase
       .from('submissions')
       .insert({
         exam_id: subData.examId,
-        student_id: subData.studentId ?? null,
+        student_id: resolvedStudentId,
+        student_code: cleanCode,
         center_id: subData.centerId ?? center?.id ?? null,
         student_name: subData.studentName,
         parent_phone: subData.parentPhone,
@@ -434,14 +450,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     if (error || !data) return false;
 
-    const saved: Submission = {
+    const saved = {
       ...subData,
       id: data.id,
+      studentId: resolvedStudentId,
+      studentCode: cleanCode || '',
+      centerId: data.center_id ?? center?.id ?? null,
       submittedAt: new Date(data.submitted_at).toLocaleTimeString('ar-EG', {
         hour: '2-digit',
         minute: '2-digit',
       }),
-    };
+    } as Submission;
 
     const nextSubs = [saved, ...submissions];
     setSubmissions(nextSubs);

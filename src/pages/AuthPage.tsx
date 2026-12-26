@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   AlertCircle,
+  Building2,
   GraduationCap,
   KeyRound,
   LogIn,
@@ -17,7 +18,9 @@ interface AuthPageProps {
   showToast: (msg: string, type?: 'success' | 'error') => void;
 }
 
-function formatAuthError(message: string): string {
+type AuthMode = 'register' | 'login' | 'center_login' | 'forgot';
+
+function formatAuthError(message: string, isCenterLogin = false): string {
   const lower = message.toLowerCase();
   if (lower.includes('rate limit') || lower.includes('over_email_send_rate_limit')) {
     return 'تم تجاوز الحد المسموح لإرسال الرسائل حالياً، يرجى المحاولة بعد قليل.';
@@ -26,15 +29,18 @@ function formatAuthError(message: string): string {
     return 'هذا البريد الإلكتروني مسجّل بالفعل! انتقل إلى تبويب "تسجيل الدخول".';
   }
   if (lower.includes('invalid login credentials')) {
-    return 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
+    return isCenterLogin
+      ? 'كود المدرس أو الرقم السري غير صحيح.'
+      : 'البريد الإلكتروني أو كلمة المرور غير صحيحة.';
   }
   return message;
 }
 
 export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
   const { refreshCloudData } = useAuth();
-  const [authMode, setAuthMode] = useState<'register' | 'login' | 'forgot'>('register');
+  const [authMode, setAuthMode] = useState<AuthMode>('register');
   const [email, setEmail] = useState('');
+  const [teacherCode, setTeacherCode] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [subject, setSubject] = useState('');
@@ -100,9 +106,49 @@ export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
     e.preventDefault();
     setAuthError('');
 
-    const normalizedEmail = email.trim().toLowerCase();
     const trimmedPassword = password.trim();
 
+    // --- دخول مدرس السنتر بالكود والرقم السري ---
+    if (authMode === 'center_login') {
+      const cleanCode = teacherCode.trim().toLowerCase();
+      if (!cleanCode || !trimmedPassword) {
+        const msg = 'يرجى إدخال كود المدرس والرقم السري.';
+        setAuthError(msg);
+        showToast(msg, 'error');
+        return;
+      }
+
+      setIsLoading(true);
+      try {
+        const internalEmail = cleanCode.includes('@')
+          ? cleanCode
+          : `${cleanCode}@center.mueen.app`;
+
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: internalEmail,
+          password: trimmedPassword
+        });
+
+        if (error) {
+          const msg = formatAuthError(error.message, true);
+          setAuthError(msg);
+          showToast(msg, 'error');
+          return;
+        }
+
+        if (data.user) {
+          await refreshCloudData();
+          showToast('تم تسجيل دخولك إلى حساب السنتر بنجاح!');
+          onSuccess();
+        }
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
+
+    // --- تسجيل حساب جديد أو دخول بالإيميل ---
+    const normalizedEmail = email.trim().toLowerCase();
     if (!normalizedEmail || !trimmedPassword) {
       const msg = 'يرجى إدخال البريد الإلكتروني وكلمة المرور.';
       setAuthError(msg);
@@ -274,11 +320,17 @@ export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
       <div className="bg-white rounded-3xl max-w-md w-full p-7 border border-slate-200 shadow-xl space-y-6">
         <div className="text-center space-y-2">
           <div className="w-12 h-12 rounded-2xl bg-[#1E3A8A] text-white flex items-center justify-center mx-auto shadow-md">
-            <GraduationCap className="w-6 h-6 text-[#10B981]" />
+            {authMode === 'center_login' ? (
+              <Building2 className="w-6 h-6 text-[#10B981]" />
+            ) : (
+              <GraduationCap className="w-6 h-6 text-[#10B981]" />
+            )}
           </div>
           <h1 className="text-2xl font-black text-[#1E3A8A]">
             {authMode === 'register'
               ? 'إنشاء حساب معلم مجاني'
+              : authMode === 'center_login'
+              ? 'دخول مدرس سنتر'
               : authMode === 'forgot'
               ? 'استعادة كلمة المرور'
               : 'تسجيل الدخول إلى مُعِين'}
@@ -286,6 +338,8 @@ export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
           <p className="text-xs text-slate-500">
             {authMode === 'register'
               ? 'أنشئ حسابك السحابي لحفظ امتحاناتك وباقتك والوصول إليها من الموبايل واللابتوب'
+              : authMode === 'center_login'
+              ? 'أدخل كود المدرس والرقم السري المُستلَم من إدارة السنتر'
               : authMode === 'forgot'
               ? 'أدخل بريدك الإلكتروني المسجّل وسنرسل لك رابطاً لتعيين كلمة مرور جديدة'
               : 'أدخل البريد الإلكتروني وكلمة المرور الخاصة بحسابك المسجّل'}
@@ -293,18 +347,18 @@ export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
         </div>
 
         {authMode !== 'forgot' && (
-          <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
+          <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
             <button
               type="button"
               onClick={() => {
                 setAuthMode('register');
                 setAuthError('');
               }}
-              className={`py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+              className={`py-2 rounded-lg text-[11px] sm:text-xs font-extrabold transition-all cursor-pointer ${
                 authMode === 'register' ? 'bg-white text-[#1E3A8A] shadow-2xs' : 'text-slate-600'
               }`}
             >
-              إنشاء حساب جديد
+              حساب جديد
             </button>
             <button
               type="button"
@@ -312,11 +366,25 @@ export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
                 setAuthMode('login');
                 setAuthError('');
               }}
-              className={`py-2 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+              className={`py-2 rounded-lg text-[11px] sm:text-xs font-extrabold transition-all cursor-pointer ${
                 authMode === 'login' ? 'bg-white text-[#1E3A8A] shadow-2xs' : 'text-slate-600'
               }`}
             >
               تسجيل الدخول
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('center_login');
+                setAuthError('');
+              }}
+              className={`py-2 rounded-lg text-[11px] sm:text-xs font-extrabold transition-all cursor-pointer ${
+                authMode === 'center_login'
+                  ? 'bg-white text-[#1E3A8A] shadow-2xs'
+                  : 'text-slate-600'
+              }`}
+            >
+              مدرس سنتر
             </button>
           </div>
         )}
@@ -400,24 +468,43 @@ export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
               </>
             )}
 
-            <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
-                البريد الإلكتروني *
-              </label>
-              <input
-                type="email"
-                required
-                dir="ltr"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="teacher@example.com"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-left focus:border-[#1E3A8A] focus:outline-none"
-              />
-            </div>
+            {authMode === 'center_login' ? (
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  كود المدرس *
+                </label>
+                <input
+                  type="text"
+                  required
+                  dir="ltr"
+                  value={teacherCode}
+                  onChange={(e) => setTeacherCode(e.target.value.toUpperCase())}
+                  placeholder="CN-101"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-bold text-left uppercase focus:border-[#1E3A8A] focus:outline-none"
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  البريد الإلكتروني *
+                </label>
+                <input
+                  type="email"
+                  required
+                  dir="ltr"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="teacher@example.com"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-left focus:border-[#1E3A8A] focus:outline-none"
+                />
+              </div>
+            )}
 
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-bold text-slate-700">كلمة المرور *</label>
+                <label className="block text-xs font-bold text-slate-700">
+                  {authMode === 'center_login' ? 'الرقم السري *' : 'كلمة المرور *'}
+                </label>
                 {authMode === 'login' && (
                   <button
                     type="button"
@@ -440,6 +527,11 @@ export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
                 placeholder="••••••••"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-left focus:border-[#1E3A8A] focus:outline-none"
               />
+              {authMode === 'center_login' && (
+                <p className="text-[11px] text-slate-500 mt-1.5">
+                  لو نسيت الرقم السري، اطلب من صاحب السنتر تعيين رقم سري جديد لك.
+                </p>
+              )}
             </div>
 
             <button
@@ -457,6 +549,8 @@ export function AuthPage({ onSuccess, onBack, showToast }: AuthPageProps) {
                   ? 'جاري المعالجة...'
                   : authMode === 'register'
                   ? 'إنشاء الحساب والدخول فوراً'
+                  : authMode === 'center_login'
+                  ? 'دخول بحساب السنتر'
                   : 'تسجيل الدخول'}
               </span>
             </button>
