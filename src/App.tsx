@@ -3,6 +3,7 @@ import {
   ArrowRight,
   BookMarked,
   BookOpen,
+  Building2,
   Calendar,
   CheckCircle2,
   FileSpreadsheet,
@@ -33,6 +34,7 @@ import StudentsPage from './pages/StudentsPage';
 import AttendancePage from './pages/AttendancePage';
 import ParentPortalPage from './pages/ParentPortalPage';
 import QuestionBankPage from './pages/QuestionBankPage';
+import CenterTeamPage from './pages/CenterTeamPage';
 import { OnlineExamPage } from './pages/OnlineExamPage';
 import { CenterBadge } from './components/CenterBadge';
 import { CheckoutModal } from './components/CheckoutModal';
@@ -50,6 +52,7 @@ type ViewName =
   | 'students'
   | 'attendance'
   | 'question-bank'
+  | 'center-team'
   | 'parent';
 
 const VALID_VIEWS: ViewName[] = [
@@ -63,6 +66,7 @@ const VALID_VIEWS: ViewName[] = [
   'students',
   'attendance',
   'question-bank',
+  'center-team',
   'parent'
 ];
 
@@ -219,6 +223,13 @@ function MueenShell() {
       new Date(teacher.planExpiresAt).getTime() <= Date.now()
   );
   const isPro = Boolean(teacher && rawPlan !== 'free' && !isPlanExpired);
+  const isCenterPlan = rawPlan === 'small_center' || rawPlan === 'large_center';
+  const isCenterTeacherAccount = Boolean(
+    teacher?.email?.toLowerCase().endsWith('@center.mueen.app')
+  );
+  const isCenterOwner = Boolean(
+    teacher && isCenterPlan && !isPlanExpired && !isCenterTeacherAccount
+  );
   const effectivePlan = isPro ? rawPlan : 'free';
   const limits = PLAN_LIMITS[effectivePlan] || PLAN_LIMITS.free;
   const maxAllowed = isPro ? teacher?.examsLimit || limits.maxExams : limits.maxExams;
@@ -343,6 +354,9 @@ function MueenShell() {
     isPublic?: boolean;
     proOnly?: boolean;
   }> = [
+    ...(isCenterOwner
+      ? [{ id: 'center-team' as ViewName, label: 'فريق السنتر', icon: Building2 }]
+      : []),
     { id: 'students', label: 'الطلاب والأكواد', icon: Users, proOnly: true },
     { id: 'attendance', label: 'الحضور والسلوك', icon: Calendar, proOnly: true },
     { id: 'question-bank', label: 'بنك الأسئلة', icon: BookMarked },
@@ -426,7 +440,9 @@ function MueenShell() {
                   type="button"
                   onClick={() =>
                     handleUpgradeRequest(
-                      isPlanExpired ? 'انتهت مدة باقتك الحالية. جدّد الاشتراك لإعادة فتح جميع المميزات.' : undefined
+                      isPlanExpired
+                        ? 'انتهت مدة باقتك الحالية. جدّد الاشتراك لإعادة فتح جميع المميزات.'
+                        : undefined
                     )
                   }
                   className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold cursor-pointer whitespace-nowrap ${
@@ -518,7 +534,9 @@ function MueenShell() {
                   onClick={() => {
                     setMobileMenuOpen(false);
                     handleUpgradeRequest(
-                      isPlanExpired ? 'انتهت مدة باقتك الحالية. جدّد الاشتراك لإعادة فتح جميع المميزات.' : undefined
+                      isPlanExpired
+                        ? 'انتهت مدة باقتك الحالية. جدّد الاشتراك لإعادة فتح جميع المميزات.'
+                        : undefined
                     );
                   }}
                   className={`flex-1 py-2.5 rounded-xl text-xs font-black ${
@@ -596,6 +614,10 @@ function MueenShell() {
           />
         )}
 
+        {view === 'center-team' && teacher && (
+          <CenterTeamPage onBack={handleGoBack} />
+        )}
+
         {view === 'students' && teacher && (
           isPro ? (
             <StudentsPage
@@ -613,7 +635,9 @@ function MueenShell() {
               }
               onUpgrade={() =>
                 handleUpgradeRequest(
-                  isPlanExpired ? 'انتهى اشتراكك — جدّد لإعادة فتح إدارة الطلاب والأكواد' : 'لفتح إدارة الطلاب والأكواد'
+                  isPlanExpired
+                    ? 'انتهى اشتراكك — جدّد لإعادة فتح إدارة الطلاب والأكواد'
+                    : 'لفتح إدارة الطلاب والأكواد'
                 )
               }
               onBack={handleGoBack}
@@ -638,7 +662,9 @@ function MueenShell() {
               }
               onUpgrade={() =>
                 handleUpgradeRequest(
-                  isPlanExpired ? 'انتهى اشتراكك — جدّد لإعادة فتح نظام الحضور والسلوك' : 'لفتح نظام الحضور والسلوك'
+                  isPlanExpired
+                    ? 'انتهى اشتراكك — جدّد لإعادة فتح نظام الحضور والسلوك'
+                    : 'لفتح نظام الحضور والسلوك'
                 )
               }
               onBack={handleGoBack}
@@ -665,7 +691,9 @@ function MueenShell() {
               }
               onUpgrade={() =>
                 handleUpgradeRequest(
-                  isPlanExpired ? 'انتهى اشتراكك — جدّد لإعادة فتح بوابة ولي الأمر' : 'لفتح بوابة متابعة ولي الأمر'
+                  isPlanExpired
+                    ? 'انتهى اشتراكك — جدّد لإعادة فتح بوابة ولي الأمر'
+                    : 'لفتح بوابة متابعة ولي الأمر'
                 )
               }
               onBack={handleGoBack}
